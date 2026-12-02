@@ -1,6 +1,5 @@
 import { useState, useMemo } from 'react';
 import {
-  Card,
   Flex,
   Typography,
   Button,
@@ -8,7 +7,6 @@ import {
   Tag,
   Row,
   Col,
-  Statistic,
   Segmented,
 } from 'antd';
 import {
@@ -19,9 +17,12 @@ import {
   TrophyOutlined,
   CalendarOutlined,
   RobotOutlined,
+  FileTextOutlined,
+  UserOutlined,
 } from '@ant-design/icons';
+import { formatEstimatedLevel } from './examHelpers';
 
-const { Title, Text, Paragraph } = Typography;
+const { Title, Text } = Typography;
 
 export default function ExamHistoryDetail({ record, onBackToList }) {
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'fail' | 'pass'
@@ -38,7 +39,7 @@ export default function ExamHistoryDetail({ record, onBackToList }) {
 
   if (!record) {
     return (
-      <div style={{ textAlign: 'center', padding: 40 }}>
+      <div className="exam-surface-card" style={{ textAlign: 'center', padding: 40 }}>
         <Text type="secondary">Không tìm thấy thông tin bài thi.</Text>
         <div style={{ marginTop: 16 }}>
           <Button onClick={onBackToList}>Quay lại danh sách</Button>
@@ -48,33 +49,35 @@ export default function ExamHistoryDetail({ record, onBackToList }) {
   }
 
   const accuracy = record.accuracy ?? (feedbackItems.length > 0 ? Math.round((passItems.length / feedbackItems.length) * 100) : 0);
-  const accuracyColor = accuracy >= 80 ? '#2ed573' : accuracy >= 60 ? '#f5a623' : '#f05252';
+  const accuracyStyle = accuracy >= 80
+    ? { color: 'var(--success)', bg: 'var(--success-tint)', border: 'var(--success-border)' }
+    : accuracy >= 60
+    ? { color: 'var(--quiz-accent)', bg: 'var(--quiz-tint)', border: 'var(--quiz-border)' }
+    : { color: 'var(--danger)', bg: 'var(--danger-tint)', border: 'var(--danger-border)' };
+
+  const totalCount = record.totalQuestions ?? feedbackItems.length;
+  const passCount = record.passCount ?? passItems.length;
+  const failCount = record.failCount ?? failItems.length;
 
   return (
-    <div className="exam-history-detail" style={{ maxWidth: 880, margin: '0 auto', padding: '8px 0 60px' }}>
+    <Flex vertical gap={20} style={{ paddingBottom: 32 }}>
       {/* Top Bar Navigation */}
-      <Flex justify="space-between" align="center" style={{ marginBottom: 20 }}>
-        <Button
-          icon={<ArrowLeftOutlined />}
-          onClick={onBackToList}
-          style={{
-            borderRadius: 10,
-            background: 'rgba(255, 255, 255, 0.05)',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-          }}
-        >
-          Quay lại danh sách lịch sử
+      <Flex justify="space-between" align="center" wrap="wrap" gap={10}>
+        <Button icon={<ArrowLeftOutlined />} onClick={onBackToList}>
+          Quay lại danh sách
         </Button>
 
         <Tag
           icon={<CalendarOutlined />}
+          className="exam-mono-num"
           style={{
-            borderRadius: 10,
+            borderRadius: 'var(--radius-md)',
             padding: '4px 12px',
-            fontSize: '0.85rem',
-            background: 'rgba(255, 255, 255, 0.06)',
-            borderColor: 'rgba(255, 255, 255, 0.15)',
-            color: '#c5cae9',
+            fontSize: '0.82rem',
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+            margin: 0,
           }}
         >
           {record.formattedDate || new Date(record.timestamp).toLocaleString('vi-VN')}
@@ -82,108 +85,84 @@ export default function ExamHistoryDetail({ record, onBackToList }) {
       </Flex>
 
       {/* Overview Banner */}
-      <Card
-        style={{
-          borderRadius: 20,
-          background: 'linear-gradient(135deg, rgba(30, 27, 75, 0.95) 0%, rgba(22, 20, 42, 0.98) 100%)',
-          border: '1px solid rgba(124, 106, 247, 0.35)',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
-          marginBottom: 24,
-        }}
-        styles={{ body: { padding: '24px 28px' } }}
-      >
+      <div className="exam-surface-card" style={{ borderTop: '3px solid var(--brand-primary)' }}>
         <Row gutter={[20, 20]} align="middle">
-          <Col xs={24} md={14}>
+          <Col xs={24} md={12}>
             <Flex vertical gap={6}>
-              <Title level={3} style={{ margin: 0, color: '#ffffff', fontWeight: 700 }}>
+              <Title level={3} style={{ margin: 0, color: 'var(--text-primary)', fontWeight: 700 }}>
                 {record.title || 'Chi Tiết Bài Thi & Nhận Xét AI'}
               </Title>
-              <Paragraph style={{ margin: 0, color: '#9fa8c7', fontSize: '0.88rem' }}>
-                Hệ thống lưu trữ 4 phần ngữ cảnh khép kín: Đề bài gốc, câu trả lời, nhận xét AI và mẫu Band 8.5+.
-              </Paragraph>
+              <Text type="secondary" style={{ fontSize: '0.86rem' }}>
+                Đối chiếu đề bài gốc, câu trả lời của bạn, nhận xét AI và câu gợi ý tự nhiên.
+              </Text>
             </Flex>
           </Col>
 
-          <Col xs={24} md={10}>
-            <Row gutter={[12, 12]}>
-              <Col span={8}>
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 12,
-                    background: `${accuracyColor}15`,
-                    border: `1px solid ${accuracyColor}40`,
-                    textAlign: 'center',
-                  }}
-                >
-                  <Statistic
-                    title={<span style={{ color: accuracyColor, fontSize: '0.75rem' }}>Độ chính xác</span>}
-                    value={accuracy}
-                    suffix="%"
-                    styles={{ content: { color: accuracyColor, fontWeight: 700, fontSize: '1.25rem' } }}
-                  />
-                </div>
-              </Col>
+          <Col xs={24} md={12}>
+            <div className="bento-kpi-grid">
+              <div
+                className="exam-metric-box"
+                style={{ background: accuracyStyle.bg, borderColor: accuracyStyle.border }}
+              >
+                <Text style={{ color: accuracyStyle.color, fontSize: '0.75rem', fontWeight: 600 }}>
+                  Độ chính xác
+                </Text>
+                <span className="exam-mono-num" style={{ color: accuracyStyle.color, fontWeight: 700, fontSize: '1.25rem' }}>
+                  {accuracy}%
+                </span>
+              </div>
 
-              <Col span={8}>
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 12,
-                    background: 'rgba(46, 213, 115, 0.1)',
-                    border: '1px solid rgba(46, 213, 115, 0.3)',
-                    textAlign: 'center',
-                  }}
-                >
-                  <Statistic
-                    title={<span style={{ color: '#2ed573', fontSize: '0.75rem' }}>Đạt (Pass)</span>}
-                    value={record.passCount ?? passItems.length}
-                    suffix={`/${record.totalQuestions ?? feedbackItems.length}`}
-                    styles={{ content: { color: '#2ed573', fontWeight: 700, fontSize: '1.25rem' } }}
-                  />
-                </div>
-              </Col>
+              <div
+                className="exam-metric-box"
+                style={{ background: 'var(--success-tint)', borderColor: 'var(--success-border)' }}
+              >
+                <Text style={{ color: 'var(--success)', fontSize: '0.75rem', fontWeight: 600 }}>
+                  Đạt / Cần ôn
+                </Text>
+                <span className="exam-mono-num" style={{ color: 'var(--success)', fontWeight: 700, fontSize: '1.25rem' }}>
+                  {passCount}/{totalCount}
+                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginLeft: 6 }}>
+                    ({failCount} ôn)
+                  </span>
+                </span>
+              </div>
 
-              <Col span={8}>
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 12,
-                    background: 'rgba(124, 106, 247, 0.1)',
-                    border: '1px solid rgba(124, 106, 247, 0.3)',
-                    textAlign: 'center',
-                  }}
-                >
-                  <Statistic
-                    title={<span style={{ color: '#a89af5', fontSize: '0.75rem' }}>IELTS Band</span>}
-                    value={record.estimatedBand || '7.0'}
-                    prefix={<TrophyOutlined style={{ color: '#f5a623', fontSize: '0.9rem' }} />}
-                    styles={{ content: { color: '#a89af5', fontWeight: 700, fontSize: '1.25rem' } }}
-                  />
-                </div>
-              </Col>
-            </Row>
+              <div
+                className="exam-metric-box"
+                style={{
+                  gridColumn: '1 / -1',
+                  background: 'var(--brand-tint)',
+                  borderColor: 'var(--brand-border)',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <Space size={6}>
+                  <TrophyOutlined style={{ color: 'var(--quiz-accent)' }} />
+                  <Text style={{ color: 'var(--brand-accent)', fontSize: '0.8rem', fontWeight: 600 }}>
+                    Trình độ ước tính
+                  </Text>
+                </Space>
+                <span className="exam-mono-num" style={{ color: 'var(--brand-accent)', fontWeight: 700, fontSize: '1rem' }}>
+                  {formatEstimatedLevel(record.estimatedBand)}
+                </span>
+              </div>
+            </div>
           </Col>
         </Row>
-      </Card>
+      </div>
 
-      {/* Filter and Content Header */}
-      <Card
-        style={{
-          borderRadius: 20,
-          background: 'rgba(22, 20, 42, 0.85)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-        }}
-        styles={{ body: { padding: '24px 28px' } }}
-      >
-        <Flex vertical gap={20}>
+      {/* Feedback Cards Container */}
+      <div className="exam-surface-card">
+        <Flex vertical gap={18}>
           <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
             <div>
-              <Title level={4} style={{ margin: 0, color: '#ffffff', fontWeight: 700 }}>
-                Thẻ Ngữ Cảnh 4 Phần Khép Kín ({filteredItems.length})
+              <Title level={4} style={{ margin: 0, color: 'var(--text-primary)', fontWeight: 700 }}>
+                Chi Tiết Câu Hỏi (<span className="exam-mono-num">{filteredItems.length}</span>)
               </Title>
               <Text type="secondary" style={{ fontSize: '0.82rem' }}>
-                Đối chiếu câu trả lời với tiêu chuẩn ngôn ngữ học thuật Band 8.5+
+                Phân tích câu trả lời theo ngữ cảnh TOEIC &amp; Công việc
               </Text>
             </div>
 
@@ -195,174 +174,203 @@ export default function ExamHistoryDetail({ record, onBackToList }) {
                 { label: `Cần cải thiện (${failItems.length})`, value: 'fail' },
                 { label: `Đạt chuẩn (${passItems.length})`, value: 'pass' },
               ]}
-              style={{ background: 'rgba(255, 255, 255, 0.05)', borderRadius: 10 }}
             />
           </Flex>
 
-          {/* Cards List */}
           {filteredItems.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '36px 0', color: '#9fa8c7' }}>
+            <div style={{ textAlign: 'center', padding: '32px 0', color: 'var(--text-muted)' }}>
               Không có câu hỏi nào trong danh mục lọc này.
             </div>
           ) : (
-            <Flex vertical gap={18}>
+            <Flex vertical gap={16}>
               {filteredItems.map((item, idx) => {
                 const isPass = Boolean(item.isPass);
                 const score = item.score !== undefined ? item.score : (isPass ? 10 : 0);
+                const TYPE_NAME_MAP = {
+                  fill_blank: 'Chọn cụm & ngữ cảnh TOEIC',
+                  typed_recall: 'Tự gõ điền từ',
+                  translate: 'Viết câu tình huống công sở',
+                  reorder: 'Sắp xếp câu',
+                };
+                const resolvedTypeName = item.typeName || TYPE_NAME_MAP[item.type] || null;
+                const hintNote = (item.usedHintLevel || 0) >= 2
+                  ? 'Đã mở xem từ mục tiêu'
+                  : (item.usedHintLevel || 0) === 1
+                  ? 'Có xem gợi ý chữ cái'
+                  : '';
 
                 return (
                   <div
                     key={item.wordId ? `${item.wordId}_${idx}` : idx}
+                    className="exam-inset-box"
                     style={{
-                      borderRadius: 16,
-                      background: isPass ? 'rgba(46, 213, 115, 0.035)' : 'rgba(240, 82, 82, 0.035)',
-                      border: isPass ? '1px solid rgba(46, 213, 115, 0.25)' : '1px solid rgba(240, 82, 82, 0.25)',
-                      padding: '20px 22px',
+                      background: isPass ? 'var(--success-tint)' : 'var(--danger-tint)',
+                      borderColor: isPass ? 'var(--success-border)' : 'var(--danger-border)',
+                      padding: '18px 20px',
                     }}
                   >
-                    <Flex vertical gap={14}>
-                      {/* PHẦN 1: TỪ VỰNG MỤC TIÊU & STATUS */}
+                    <Flex vertical gap={12}>
+                      {/* Part 1: Target Word & Status */}
                       <Flex justify="space-between" align="center" wrap="wrap" gap={10}>
                         <Space size={10} wrap>
-                          <Text
-                            strong
-                            style={{
-                              color: '#7c6af7',
-                              fontSize: '1.2rem',
-                              letterSpacing: '0.3px',
-                            }}
-                          >
+                          <Text strong style={{ color: 'var(--brand-accent)', fontSize: '1.1rem' }}>
                             {item.targetWord}
                           </Text>
 
                           {item.wordVi && (
-                            <Text style={{ color: '#c5cae9', fontSize: '0.92rem' }}>
+                            <Text style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
                               ({item.wordVi})
                             </Text>
                           )}
 
-                          {item.typeName && (
-                            <Tag color="purple" style={{ borderRadius: 8, fontSize: '0.78rem' }}>
-                              {item.typeName}
+                          {resolvedTypeName && (
+                            <Tag
+                              style={{
+                                borderRadius: 'var(--radius-sm)',
+                                fontSize: '0.76rem',
+                                margin: 0,
+                                background: 'var(--bg-surface)',
+                                borderColor: 'var(--border-strong)',
+                                color: 'var(--text-secondary)',
+                              }}
+                            >
+                              {resolvedTypeName}
                             </Tag>
+                          )}
+
+                          {hintNote && (
+                            <Text type="secondary" style={{ fontSize: '0.78rem', fontStyle: 'italic' }}>
+                              ({hintNote})
+                            </Text>
                           )}
                         </Space>
 
                         <Tag
                           color={isPass ? 'success' : 'error'}
+                          className="exam-mono-num"
                           style={{
-                            borderRadius: 10,
-                            padding: '3px 12px',
+                            borderRadius: 'var(--radius-sm)',
+                            padding: '3px 10px',
                             fontWeight: 700,
-                            fontSize: '0.85rem',
+                            fontSize: '0.8rem',
+                            margin: 0,
                           }}
                         >
                           {isPass ? (
                             <>
                               <CheckCircleOutlined style={{ marginRight: 4 }} />
-                              ĐẠT BAND 7+ ({score}/10)
+                              ĐẠT ({score}/10)
                             </>
                           ) : (
                             <>
                               <CloseCircleOutlined style={{ marginRight: 4 }} />
-                              CẦN HỌC LẠI ({score}/10)
+                              CẦN ÔN ({score}/10)
                             </>
                           )}
                         </Tag>
                       </Flex>
 
-                      {/* PHẦN 2: ĐỀ BÀI NGỮ CẢNH GỐC */}
-                      <div
-                        style={{
-                          padding: '10px 14px',
-                          borderRadius: 10,
-                          background: 'rgba(255, 255, 255, 0.03)',
-                          border: '1px solid rgba(255, 255, 255, 0.06)',
-                        }}
-                      >
-                        <Text type="secondary" style={{ fontSize: '0.8rem', display: 'block', marginBottom: 2 }}>
-                          📝 Đề bài ngữ cảnh gốc:
-                        </Text>
-                        <Text style={{ color: '#e8eaf6', fontSize: '0.95rem', lineHeight: 1.5 }}>
+                      {/* Part 2: Context Prompt */}
+                      <div className="exam-inset-box" style={{ background: 'var(--bg-surface)', padding: '12px 14px' }}>
+                        <Space size={6} style={{ marginBottom: 4 }}>
+                          <FileTextOutlined style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }} />
+                          <Text type="secondary" style={{ fontSize: '0.78rem' }}>
+                            Đề bài ngữ cảnh
+                          </Text>
+                        </Space>
+                        <div className="exam-reading-prompt">
                           {item.contextPrompt}
-                        </Text>
+                        </div>
                       </div>
 
-                      {/* PHẦN 3: CÂU TRẢ LỜI THỰC TẾ CỦA BẠN */}
+                      {/* Part 3: User Answer */}
                       <div
+                        className="exam-inset-box"
                         style={{
-                          padding: '10px 14px',
-                          borderRadius: 10,
-                          background: isPass ? 'rgba(46, 213, 115, 0.05)' : 'rgba(240, 82, 82, 0.05)',
-                          border: isPass ? '1px solid rgba(46, 213, 115, 0.15)' : '1px solid rgba(240, 82, 82, 0.15)',
+                          background: 'var(--bg-surface)',
+                          borderColor: isPass ? 'var(--success-border)' : 'var(--danger-border)',
+                          padding: '12px 14px',
                         }}
                       >
-                        <Text type="secondary" style={{ fontSize: '0.8rem', display: 'block', marginBottom: 2 }}>
-                          👤 Câu trả lời thực tế của bạn:
-                        </Text>
+                        <Space size={6} style={{ marginBottom: 4 }}>
+                          <UserOutlined style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }} />
+                          <Text type="secondary" style={{ fontSize: '0.78rem' }}>
+                            Câu trả lời của bạn
+                          </Text>
+                        </Space>
                         <Text
                           strong
                           style={{
-                            color: isPass ? '#2ed573' : '#f05252',
-                            fontSize: '0.95rem',
+                            color: isPass ? 'var(--success)' : 'var(--danger)',
+                            fontSize: '0.94rem',
                             lineHeight: 1.5,
+                            display: 'block',
                           }}
                         >
                           {item.userAnswer || '(Không có câu trả lời)'}
                         </Text>
                       </div>
 
-                      {/* PHẦN 4: NHẬN XÉT CỦA AI & CÂU MẪU BAND 8.5+ */}
-                      <div
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 12,
-                          background: 'rgba(15, 17, 23, 0.75)',
-                          border: '1px solid rgba(124, 106, 247, 0.25)',
-                        }}
-                      >
-                        <Flex vertical gap={10}>
-                          {/* AI Feedback */}
-                          {item.aiFeedback && (
-                            <Flex align="start" gap={10}>
-                              <RobotOutlined style={{ color: '#7c6af7', fontSize: '1.1rem', marginTop: 2 }} />
-                              <div style={{ flex: 1 }}>
-                                <Text strong style={{ color: '#a89af5', fontSize: '0.86rem', display: 'block', marginBottom: 2 }}>
-                                  Nhận xét của Giám khảo AI:
-                                </Text>
-                                <Text style={{ color: '#d1d5db', fontSize: '0.9rem', lineHeight: 1.6 }}>
-                                  {item.aiFeedback}
-                                </Text>
-                              </div>
-                            </Flex>
-                          )}
+                      {/* Part 4: AI Feedback & Natural Suggestion */}
+                      {(item.aiFeedback || item.collocationNote || item.betterAlternative || item.mistakeTag) && (
+                        <div className="exam-inset-box" style={{ background: 'var(--bg-surface)', padding: '14px 16px' }}>
+                          <Flex vertical gap={10}>
+                            {item.mistakeTag && (
+                              <Flex align="center" gap={6} wrap="wrap">
+                                <Tag
+                                  color="orange"
+                                  style={{ margin: 0, borderRadius: 'var(--radius-sm)', fontWeight: 600 }}
+                                >
+                                  {item.mistakeTag}
+                                </Tag>
+                              </Flex>
+                            )}
 
-                          {/* Band 8.5+ Alternative / Reference sentence */}
-                          {item.betterAlternative && (
-                            <div
-                              style={{
-                                marginTop: 4,
-                                padding: '10px 14px',
-                                borderRadius: 10,
-                                background: 'linear-gradient(135deg, rgba(124, 106, 247, 0.12) 0%, rgba(91, 82, 224, 0.06) 100%)',
-                                border: '1px solid rgba(124, 106, 247, 0.35)',
-                              }}
-                            >
-                              <Flex align="start" gap={8}>
-                                <BulbOutlined style={{ color: '#f5a623', fontSize: '1rem', marginTop: 2 }} />
-                                <div>
-                                  <Text strong style={{ color: '#f5a623', fontSize: '0.82rem', display: 'block', marginBottom: 2 }}>
-                                    ✨ Câu mẫu chuẩn học thuật đối chiếu (Band 8.5+):
+                            {item.aiFeedback && (
+                              <Flex align="start" gap={10}>
+                                <RobotOutlined style={{ color: 'var(--brand-accent)', fontSize: '1.05rem', marginTop: 3 }} />
+                                <div style={{ flex: 1 }}>
+                                  <Text strong style={{ color: 'var(--brand-accent)', fontSize: '0.82rem', display: 'block', marginBottom: 2 }}>
+                                    Nhận xét AI
                                   </Text>
-                                  <Text style={{ color: '#ffffff', fontSize: '0.92rem', fontWeight: 500, lineHeight: 1.5 }}>
-                                    {item.betterAlternative}
-                                  </Text>
+                                  <div className="exam-reading-prompt" style={{ fontSize: '0.94rem' }}>
+                                    {item.aiFeedback}
+                                  </div>
                                 </div>
                               </Flex>
-                            </div>
-                          )}
-                        </Flex>
-                      </div>
+                            )}
+
+                            {item.collocationNote && (
+                              <Text style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                                <strong>Cụm từ &amp; cách dùng:</strong> {item.collocationNote}
+                              </Text>
+                            )}
+
+                            {item.betterAlternative && (
+                              <div
+                                className="exam-inset-box"
+                                style={{
+                                  background: 'var(--brand-tint)',
+                                  borderColor: 'var(--brand-border)',
+                                  padding: '10px 14px',
+                                }}
+                              >
+                                <Flex align="start" gap={8}>
+                                  <BulbOutlined style={{ color: 'var(--quiz-accent)', fontSize: '0.95rem', marginTop: 3 }} />
+                                  <div>
+                                    <Text strong style={{ color: 'var(--quiz-accent)', fontSize: '0.8rem', display: 'block', marginBottom: 2 }}>
+                                      Câu dùng ngay nơi công sở:
+                                    </Text>
+                                    <div className="exam-reading-prompt" style={{ fontSize: '0.95rem', fontWeight: 500 }}>
+                                      {item.betterAlternative}
+                                    </div>
+                                  </div>
+                                </Flex>
+                              </div>
+                            )}
+                          </Flex>
+                        </div>
+                      )}
                     </Flex>
                   </div>
                 );
@@ -370,7 +378,7 @@ export default function ExamHistoryDetail({ record, onBackToList }) {
             </Flex>
           )}
         </Flex>
-      </Card>
-    </div>
+      </div>
+    </Flex>
   );
 }

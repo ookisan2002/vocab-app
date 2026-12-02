@@ -1,7 +1,14 @@
 import { useState } from 'react';
-import { Flex, Spin, Typography, Card, Segmented, message } from 'antd';
+import { Flex, Spin, Typography, Segmented, Space, message } from 'antd';
+import { FormOutlined, HistoryOutlined } from '@ant-design/icons';
 import { useStore } from '../../store/useStore';
-import { generateExamQuestions, gradeExamTranslations } from '../../services/geminiService';
+import {
+  generateExamQuestions,
+  gradeExamTranslations,
+  gradeFallbackExamTranslations,
+  evaluateTypedRecallAnswer,
+} from '../../services/geminiService';
+import { estimateToeicLevel, filterExamTypes } from './examHelpers';
 import ExamSetup from './ExamSetup';
 import ExamRoom from './ExamRoom';
 import ExamResult from './ExamResult';
@@ -29,7 +36,8 @@ export default function ExamPage({ onBackToStudy }) {
   const handleStartExam = async (selectedWords, enabledTypes) => {
     setPhase('generating');
     try {
-      const generated = await generateExamQuestions(geminiApiKey, selectedWords, enabledTypes);
+      const validTypes = filterExamTypes(enabledTypes);
+      const generated = await generateExamQuestions(geminiApiKey, selectedWords, validTypes);
       if (!Array.isArray(generated) || generated.length === 0) {
         throw new Error('Không thể khởi tạo đề thi.');
       }
@@ -43,7 +51,7 @@ export default function ExamPage({ onBackToStudy }) {
   };
 
   // Phase 2 -> Phase 3: Submit & AI Grading
-  const handleSubmitExam = async (userAnswers) => {
+  const handleSubmitExam = async (userAnswers, hintLevels = {}) => {
     setPhase('evaluating');
     try {
       // 1. Separate translation questions for AI batch grading
@@ -65,14 +73,15 @@ export default function ExamPage({ onBackToStudy }) {
 
       // 2. Assemble results for all question types
       const finalResults = questions.map(q => {
+        const usedHintLevel = hintLevels[q.id] || 0;
+
         if (q.type === 'translate') {
-          const graded = gradedTranslations.find(g => g.id === q.id) || {
-            score: (userAnswers[q.id] && userAnswers[q.id].toLowerCase().includes(q.targetWord.toLowerCase())) ? 7.5 : 4.0,
-            isPass: Boolean(userAnswers[q.id] && userAnswers[q.id].toLowerCase().includes(q.targetWord.toLowerCase())),
-            feedback: 'Đã hoàn tất đánh giá câu dịch.',
-            grammarNotes: '',
-            betterAlternative: q.suggestedSentence,
-          };
+          const graded = gradedTranslations.find(g => g.id === q.id) || gradeFallbackExamTranslations([{
+            id: q.id,
+            targetWord: q.targetWord,
+            studentTranslation: userAnswers[q.id] || '',
+            suggestedSentence: q.suggestedSentence || '',
+          }])[0];
 
           return {
             questionId: q.id,
@@ -87,30 +96,37 @@ export default function ExamPage({ onBackToStudy }) {
             feedback: graded.feedback,
             grammarNotes: graded.grammarNotes,
             betterAlternative: graded.betterAlternative,
+            collocationNote: q.collocationNote || graded?.collocationNote,
+            mistakeTag: graded?.mistakeTag,
+            usedHintLevel,
           };
         }
 
-        if (q.type === 'reorder') {
-          const ans = (userAnswers[q.id] || '').trim();
-          const cleanAns = ans.replace(/[.,!?;:]/g, '').toLowerCase().replace(/\s+/g, ' ');
-          const cleanTarget = (q.targetSentence || '').trim().replace(/[.,!?;:]/g, '').toLowerCase().replace(/\s+/g, ' ');
-          const isPass = cleanAns.length > 0 && cleanAns === cleanTarget;
+        if (q.type === 'typed_recall') {
+          const rawInput = userAnswers[q.id] || '';
+          const evaluated = evaluateTypedRecallAnswer(
+            rawInput,
+            q.targetWord,
+            q.acceptedAnswers || [],
+            usedHintLevel
+          );
 
           return {
             questionId: q.id,
             wordId: q.wordId,
             targetWord: q.targetWord,
             type: q.type,
-            prompt: q.viMeaning || q.targetSentence,
-            userAnswer: ans,
-            correctAnswer: q.targetSentence,
-            score: isPass ? 10 : 0,
-            isPass,
-            feedback: isPass
-              ? 'Tuyệt vời! Bạn đã sắp xếp chuẩn xác 100% trật tự câu học thuật.'
-              : 'Trật tự các từ trong câu chưa chính xác.',
-            explanation: '',
-            betterAlternative: q.targetSentence,
+            prompt: q.prompt,
+            userAnswer: rawInput.trim() || '(Chưa nhập)',
+            correctAnswer: q.targetWord,
+            score: evaluated.score,
+            isPass: evaluated.isPass,
+            feedback: evaluated.feedback,
+            explanation: q.explanation,
+            collocationNote: q.collocationNote,
+            mistakeTag: evaluated.mistakeTag,
+            usedHintLevel,
+            betterAlternative: q.prompt ? q.prompt.replace(/_{3,}/, q.targetWord) : q.targetWord,
           };
         }
 
@@ -132,7 +148,10 @@ export default function ExamPage({ onBackToStudy }) {
             ? `Chính xác! Lựa chọn từ "${q.correctOption}" hoàn toàn chuẩn xác.`
             : `Chưa chính xác. Đáp án đúng cho câu này là "${q.correctOption}".`,
           explanation: q.explanation,
-          betterAlternative: q.prompt ? q.prompt.replace('___', `**${q.correctOption}**`) : q.correctOption,
+          collocationNote: q.collocationNote,
+          mistakeTag: undefined,
+          usedHintLevel,
+          betterAlternative: q.prompt ? q.prompt.replace(/_{3,}/, q.correctOption) : q.correctOption,
         };
       });
 
@@ -147,26 +166,22 @@ export default function ExamPage({ onBackToStudy }) {
       const failCount = totalQuestions - passCount;
       const accuracy = totalQuestions > 0 ? Math.round((passCount / totalQuestions) * 100) : 0;
 
-      let estimatedBand = '5.0 - 5.5';
-      if (accuracy === 100) estimatedBand = '8.5 - 9.0';
-      else if (accuracy >= 80) estimatedBand = '7.5 - 8.0';
-      else if (accuracy >= 70) estimatedBand = '7.0';
-      else if (accuracy >= 55) estimatedBand = '6.0 - 6.5';
+      const estimatedBand = estimateToeicLevel(accuracy).label;
 
       const now = Date.now();
       const pad = (n) => String(n).padStart(2, '0');
       const d = new Date(now);
       const formattedDate = `${pad(d.getHours())}:${pad(d.getMinutes())} - ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
 
+      const TYPE_NAME_MAP = {
+        fill_blank: 'Chọn cụm & ngữ cảnh TOEIC',
+        typed_recall: 'Tự gõ điền từ',
+        translate: 'Viết câu tình huống công sở',
+      };
+
       const feedbackItems = finalResults.map(r => {
         const wordObj = allWords.find(w => w.id === r.wordId || (w.word && r.targetWord && w.word.toLowerCase() === r.targetWord.toLowerCase()));
-        const typeName = r.type === 'fill_blank'
-          ? 'Điền từ vào chỗ trống'
-          : r.type === 'reorder'
-          ? 'Sắp xếp câu học thuật'
-          : r.type === 'translate'
-          ? 'Dịch câu Việt -> Anh'
-          : 'Kiểm tra từ vựng';
+        const typeName = TYPE_NAME_MAP[r.type] || 'Kiểm tra từ vựng';
 
         const aiFeedbackText = [r.feedback, r.grammarNotes, r.explanation].filter(Boolean).join(' ')
           || (r.isPass ? 'Câu trả lời chuẩn xác theo ngữ cảnh.' : 'Cần ôn luyện thêm ngữ pháp và cách dùng từ.');
@@ -183,6 +198,9 @@ export default function ExamPage({ onBackToStudy }) {
           score: r.score !== undefined ? r.score : (r.isPass ? 10 : 0),
           aiFeedback: aiFeedbackText,
           betterAlternative: r.betterAlternative || r.correctAnswer || '',
+          mistakeTag: r.mistakeTag || '',
+          collocationNote: r.collocationNote || '',
+          usedHintLevel: r.usedHintLevel || 0,
         };
       });
 
@@ -231,11 +249,46 @@ export default function ExamPage({ onBackToStudy }) {
     setSelectedHistoryRecord(target);
   };
 
+  const handleOpenHistory = () => {
+    setSelectedHistoryRecord(null);
+    setActiveTab('history');
+  };
+
+  const handlePracticeMissedWords = () => {
+    const weakResults = results.filter((r) => !r.isPass || (r.usedHintLevel || 0) >= 2);
+    if (weakResults.length === 0) return;
+
+    const allWords = getAllWords();
+    const matchedMap = new Map();
+    weakResults.forEach((r) => {
+      const found = allWords.find(
+        (w) =>
+          (r.wordId && w.id === r.wordId) ||
+          (w.word && r.targetWord && w.word.toLowerCase() === r.targetWord.toLowerCase())
+      );
+      if (found && !matchedMap.has(found.id)) {
+        matchedMap.set(found.id, found);
+      }
+    });
+
+    const missedWords = Array.from(matchedMap.values());
+    if (missedWords.length === 0) {
+      message.warning('Không tìm thấy từ vựng tương ứng để thực hành lại.');
+      return;
+    }
+
+    const remediationTypes = filterExamTypes(['typed_recall', 'translate']);
+    handleStartExam(
+      missedWords,
+      remediationTypes.length > 0 ? remediationTypes : filterExamTypes(examSettings.enabledTypes)
+    );
+  };
+
   return (
-    <div className="exam-page-wrapper">
+    <div className="exam-workspace-shell">
       {/* Top Tab Bar: visible only when not taking an active test */}
       {phase === 'setup' && (
-        <Flex justify="center" style={{ marginBottom: 20 }}>
+        <Flex justify="center">
           <Segmented
             size="large"
             value={activeTab}
@@ -248,27 +301,23 @@ export default function ExamPage({ onBackToStudy }) {
             options={[
               {
                 label: (
-                  <span style={{ padding: '0 8px', fontWeight: 600 }}>
-                    📝 Tạo bài thi mới
-                  </span>
+                  <Space size={6} style={{ padding: '0 8px', fontWeight: 600 }}>
+                    <FormOutlined />
+                    <span>Tạo bài thi mới</span>
+                  </Space>
                 ),
                 value: 'setup',
               },
               {
                 label: (
-                  <span style={{ padding: '0 8px', fontWeight: 600 }}>
-                    🕒 Lịch sử bài thi ({examHistory.length})
-                  </span>
+                  <Space size={6} style={{ padding: '0 8px', fontWeight: 600 }}>
+                    <HistoryOutlined />
+                    <span>Lịch sử bài thi ({examHistory.length})</span>
+                  </Space>
                 ),
                 value: 'history',
               },
             ]}
-            style={{
-              background: 'rgba(22, 20, 42, 0.9)',
-              padding: 4,
-              borderRadius: 14,
-              border: '1px solid rgba(124, 106, 247, 0.3)',
-            }}
           />
         </Flex>
       )}
@@ -280,6 +329,8 @@ export default function ExamPage({ onBackToStudy }) {
             <ExamSetup
               onStartExam={handleStartExam}
               onBackToStudy={onBackToStudy}
+              onOpenHistory={handleOpenHistory}
+              historyCount={examHistory.length}
             />
           ) : selectedHistoryRecord ? (
             <ExamHistoryDetail
@@ -304,32 +355,29 @@ export default function ExamPage({ onBackToStudy }) {
           vertical
           align="center"
           justify="center"
-          style={{ minHeight: '65vh', padding: 24 }}
+          style={{ minHeight: '58vh', padding: '24px 0' }}
         >
-          <Card
+          <div
+            className="exam-surface-card"
             style={{
-              maxWidth: 480,
+              maxWidth: 460,
               width: '100%',
               textAlign: 'center',
-              borderRadius: 20,
-              background: 'rgba(22, 20, 42, 0.9)',
-              border: '1px solid rgba(124, 106, 247, 0.3)',
-              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
+              padding: '40px 28px',
             }}
-            styles={{ body: { padding: '40px 32px' } }}
           >
-            <Flex vertical align="center" gap={20}>
+            <Flex vertical align="center" gap={18}>
               <Spin size="large" />
               <Flex vertical gap={6}>
-                <Title level={4} style={{ margin: 0, color: '#ffffff' }}>
-                  AI Đang Biên Soạn Đề Thi IELTS...
+                <Title level={4} style={{ margin: 0, color: 'var(--text-primary)' }}>
+                  AI Đang Tạo Đề Kiểm Tra...
                 </Title>
                 <Text type="secondary" style={{ fontSize: '0.9rem' }}>
-                  Hệ thống đang cấu trúc các câu hỏi ngữ cảnh Band 7.5+ dựa trên danh sách từ vựng của bạn.
+                  Đang biên soạn câu hỏi ngữ cảnh TOEIC &amp; công việc từ danh sách từ vựng đã chọn.
                 </Text>
               </Flex>
             </Flex>
-          </Card>
+          </div>
         </Flex>
       )}
 
@@ -338,6 +386,7 @@ export default function ExamPage({ onBackToStudy }) {
         <ExamRoom
           questions={questions}
           timerMode={examSettings.timerMode || 'none'}
+          activeRecallHideTarget={examSettings.activeRecallHideTarget !== false}
           onSubmitExam={handleSubmitExam}
           onExitExam={handleExitExam}
         />
@@ -349,32 +398,30 @@ export default function ExamPage({ onBackToStudy }) {
           vertical
           align="center"
           justify="center"
-          style={{ minHeight: '65vh', padding: 24 }}
+          style={{ minHeight: '58vh', padding: '24px 0' }}
         >
-          <Card
+          <div
+            className="exam-surface-card"
             style={{
-              maxWidth: 480,
+              maxWidth: 460,
               width: '100%',
               textAlign: 'center',
-              borderRadius: 20,
-              background: 'rgba(22, 20, 42, 0.9)',
-              border: '1px solid rgba(46, 213, 115, 0.3)',
-              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
+              padding: '40px 28px',
+              borderTop: '3px solid var(--success)',
             }}
-            styles={{ body: { padding: '40px 32px' } }}
           >
-            <Flex vertical align="center" gap={20}>
+            <Flex vertical align="center" gap={18}>
               <Spin size="large" />
               <Flex vertical gap={6}>
-                <Title level={4} style={{ margin: 0, color: '#ffffff' }}>
-                  Giám Khảo AI Đang Chấm Điểm...
+                <Title level={4} style={{ margin: 0, color: 'var(--text-primary)' }}>
+                  Trợ Lý AI Đang Chấm Bài...
                 </Title>
                 <Text type="secondary" style={{ fontSize: '0.9rem' }}>
-                  Đang phân tích độ chính xác, ngữ pháp và đối chiếu câu dịch của bạn theo chuẩn IELTS Band 8.5+.
+                  Đang kiểm tra cách dùng từ, độ rõ ý và gợi ý câu giao tiếp tự nhiên trong công việc.
                 </Text>
               </Flex>
             </Flex>
-          </Card>
+          </div>
         </Flex>
       )}
 
@@ -385,6 +432,7 @@ export default function ExamPage({ onBackToStudy }) {
           savedRecord={latestSavedRecord}
           onViewHistory={handleViewInHistory}
           onRetakeExam={handleRetake}
+          onPracticeMissedWords={handlePracticeMissedWords}
           onBackToStudy={onBackToStudy}
         />
       )}

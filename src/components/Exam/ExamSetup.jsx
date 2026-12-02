@@ -1,17 +1,16 @@
 import { useState, useMemo } from 'react';
 import {
-  Card,
   Flex,
   Typography,
-  Radio,
   Select,
-  Checkbox,
   Button,
   Space,
   Tag,
-  Alert,
   Switch,
-  Divider,
+  Radio,
+  Modal,
+  Input,
+  Tooltip,
   message,
 } from 'antd';
 import {
@@ -22,20 +21,91 @@ import {
   ArrowLeftOutlined,
   InfoCircleOutlined,
   BookOutlined,
+  HistoryOutlined,
+  CheckCircleOutlined,
+  EditOutlined,
+  FormOutlined,
+  TranslationOutlined,
+  KeyOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../../store/useStore';
+import { testApiKey } from '../../services/geminiService';
+import { filterExamTypes, sanitizeExamTypes } from './examHelpers';
 
-const { Title, Text, Paragraph } = Typography;
+const { Title, Text } = Typography;
 
-export default function ExamSetup({ onStartExam, onBackToStudy }) {
+const QUESTION_COUNT_OPTIONS = [5, 10, 15];
+const TIMER_OPTIONS = [
+  { value: 'none', label: 'Không giới hạn' },
+  { value: '5m', label: '5 phút' },
+  { value: '10m', label: '10 phút' },
+  { value: '15m', label: '15 phút' },
+];
+
+const EXAM_TYPE_CARDS = [
+  {
+    value: 'fill_blank',
+    title: 'Chọn cụm & ngữ cảnh TOEIC',
+    description: 'Chọn từ hợp nghĩa và đúng cụm từ đi kèm (Collocation).',
+    icon: EditOutlined,
+  },
+  {
+    value: 'typed_recall',
+    title: 'Tự gõ điền vào câu',
+    description: 'Tự nhớ mặt từ và điền đúng ngữ pháp vào câu công việc.',
+    icon: FormOutlined,
+  },
+  {
+    value: 'translate',
+    title: 'Viết câu tình huống công sở',
+    description: 'Tự đặt câu phản hồi thực tế dùng từ mục tiêu.',
+    icon: TranslationOutlined,
+  },
+];
+
+const EXAM_TYPE_LABELS = {
+  fill_blank: 'Chọn cụm & ngữ cảnh',
+  typed_recall: 'Tự gõ điền từ',
+  translate: 'Viết câu công sở',
+};
+
+function checkExamReadiness({ geminiApiKey, eligiblePool, requestedCount, validTypes, selectionMode, manualWordIds }) {
+  const hasApiKey = Boolean((geminiApiKey || '').trim());
+  const eligibleIds = new Set(eligiblePool.map((w) => w.id));
+  const actualCount = selectionMode === 'manual'
+    ? (manualWordIds || []).filter((id) => eligibleIds.has(id)).length
+    : Math.min(requestedCount, eligiblePool.length);
+
+  const isReady = actualCount > 0 && validTypes.length > 0;
+  return {
+    isReady,
+    hasApiKey,
+    actualCount,
+  };
+}
+
+function formatTimerSummary(timerMode) {
+  const matched = TIMER_OPTIONS.find((opt) => opt.value === timerMode);
+  if (matched) return matched.label;
+  if (timerMode === 'countdown') return 'Đếm ngược (1.5p/câu)';
+  return 'Không giới hạn';
+}
+
+export default function ExamSetup({ onStartExam, onBackToStudy, onOpenHistory, historyCount = 0 }) {
   const getAllWords = useStore(s => s.getAllWords);
   const progress = useStore(s => s.progress);
   const examSettings = useStore(s => s.examSettings);
   const setExamSettings = useStore(s => s.setExamSettings);
   const geminiApiKey = useStore(s => s.geminiApiKey);
+  const setGeminiApiKey = useStore(s => s.setGeminiApiKey);
 
   const [includeLearningWords, setIncludeLearningWords] = useState(false);
   const [manualSearch, setManualSearch] = useState('');
+  const [apiModalOpen, setApiModalOpen] = useState(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [testingApi, setTestingApi] = useState(false);
+  const [apiModalError, setApiModalError] = useState('');
 
   const allWords = useMemo(() => getAllWords(), [getAllWords]);
 
@@ -87,9 +157,42 @@ export default function ExamSetup({ onStartExam, onBackToStudy }) {
     return pool;
   }, [allWords, masteredWords, includeLearningWords, progress, examSettings.topicFilter]);
 
+  // Low-counter (reviewCount) priority insights
+  const lowCounterStats = useMemo(() => {
+    if (eligiblePool.length === 0) {
+      return { minCount: 0, priorityWordCount: 0 };
+    }
+    const counts = eligiblePool.map((w) => progress[w.id]?.reviewCount || 0);
+    const minCount = Math.min(...counts);
+    const priorityWordCount = counts.filter((c) => c === minCount).length;
+    return { minCount, priorityWordCount };
+  }, [eligiblePool, progress]);
+
   // Update setting helper
   const updateSetting = (key, val) => {
     setExamSettings({ [key]: val });
+  };
+
+  // Normalized active types
+  const activeTypes = useMemo(
+    () => sanitizeExamTypes(examSettings.enabledTypes),
+    [examSettings.enabledTypes]
+  );
+
+  // Toggle exam type card while guaranteeing at least 1 active type
+  const handleToggleType = (typeValue) => {
+    const exists = activeTypes.includes(typeValue);
+    if (exists) {
+      if (activeTypes.length <= 1) {
+        message.warning('Vui lòng giữ lại ít nhất một dạng câu hỏi.');
+        return;
+      }
+      const next = filterExamTypes(activeTypes.filter((t) => t !== typeValue));
+      updateSetting('enabledTypes', next.length > 0 ? next : [typeValue]);
+    } else {
+      const next = filterExamTypes([...activeTypes, typeValue]);
+      updateSetting('enabledTypes', next);
+    }
   };
 
   // Filtered manual selection words
@@ -102,32 +205,58 @@ export default function ExamSetup({ onStartExam, onBackToStudy }) {
     );
   }, [eligiblePool, manualSearch]);
 
+  const requestedCount = examSettings.wordCount || 10;
+  const selectionMode = examSettings.selectionMode || 'random';
+  const timerMode = examSettings.timerMode || 'none';
+
+  const readiness = useMemo(
+    () =>
+      checkExamReadiness({
+        geminiApiKey,
+        eligiblePool,
+        requestedCount,
+        validTypes: activeTypes,
+        selectionMode,
+        manualWordIds: examSettings.manualWordIds,
+      }),
+    [geminiApiKey, eligiblePool, requestedCount, activeTypes, selectionMode, examSettings.manualWordIds]
+  );
+
   const handleStart = () => {
-    if (!examSettings.enabledTypes || examSettings.enabledTypes.length === 0) {
+    const validTypes = filterExamTypes(examSettings.enabledTypes);
+    if (validTypes.length === 0) {
       message.warning('Vui lòng chọn ít nhất một dạng câu hỏi.');
       return;
     }
 
     let finalWords = [];
 
-    if (examSettings.selectionMode === 'manual') {
+    if (selectionMode === 'manual') {
       const selectedSet = new Set(examSettings.manualWordIds || []);
       finalWords = eligiblePool.filter(w => selectedSet.has(w.id));
       if (finalWords.length === 0) {
         message.warning('Vui lòng chọn ít nhất một từ vựng từ danh sách thủ công.');
         return;
       }
-    } else if (examSettings.selectionMode === 'due_or_oldest') {
+    } else if (selectionMode === 'due_or_oldest') {
+      // Prioritize lowest reviewCount first, then higher weakScore, higher wrongCount, then oldest lastReviewedAt
       const sorted = [...eligiblePool].sort((a, b) => {
-        const timeA = progress[a.id]?.lastReviewedAt || 0;
-        const timeB = progress[b.id]?.lastReviewedAt || 0;
-        return timeA - timeB; // oldest first
+        const wsA = progress[a.id];
+        const wsB = progress[b.id];
+        const countA = wsA?.reviewCount || 0;
+        const countB = wsB?.reviewCount || 0;
+        if (countA !== countB) return countA - countB;
+        const weakDiff = (wsB?.weakScore || 0) - (wsA?.weakScore || 0);
+        if (weakDiff !== 0) return weakDiff;
+        const wrongDiff = (wsB?.wrongCount || 0) - (wsA?.wrongCount || 0);
+        if (wrongDiff !== 0) return wrongDiff;
+        return (wsA?.lastReviewedAt || 0) - (wsB?.lastReviewedAt || 0);
       });
-      finalWords = sorted.slice(0, examSettings.wordCount || 10);
+      finalWords = sorted.slice(0, requestedCount);
     } else {
       // Random
       const shuffled = [...eligiblePool].sort(() => Math.random() - 0.5);
-      finalWords = shuffled.slice(0, examSettings.wordCount || 10);
+      finalWords = shuffled.slice(0, requestedCount);
     }
 
     if (finalWords.length === 0) {
@@ -135,382 +264,538 @@ export default function ExamSetup({ onStartExam, onBackToStudy }) {
       return;
     }
 
-    onStartExam(finalWords, examSettings.enabledTypes);
+    onStartExam(finalWords, validTypes);
   };
 
+  const openApiModal = () => {
+    setApiKeyDraft(geminiApiKey || '');
+    setApiModalError('');
+    setApiModalOpen(true);
+  };
+
+  const handleSaveApiKey = async () => {
+    const clean = apiKeyDraft.trim();
+    if (!clean) {
+      setGeminiApiKey('');
+      setApiModalOpen(false);
+      message.info('Đã chuyển sang chế độ Offline AI.');
+      return;
+    }
+    setTestingApi(true);
+    setApiModalError('');
+    try {
+      await testApiKey(clean);
+      setGeminiApiKey(clean);
+      setApiModalOpen(false);
+      message.success('Kết nối Gemini API Key thành công!');
+    } catch (err) {
+      setApiModalError(err.message || 'Không thể xác thực API Key.');
+    } finally {
+      setTestingApi(false);
+    }
+  };
+
+  const selectedTypesLabel = activeTypes
+    .map((t) => EXAM_TYPE_LABELS[t] || t)
+    .join(' + ');
+
+  const selectionModeLabel = {
+    random: 'Ngẫu nhiên',
+    due_or_oldest: 'Ưu tiên bộ đếm thấp',
+    manual: 'Tự chọn thủ công',
+  }[selectionMode] || 'Ngẫu nhiên';
+
   return (
-    <div className="exam-setup-container" style={{ maxWidth: 840, margin: '0 auto', padding: '16px 8px 40px' }}>
-      {/* Top Bar with back button */}
-      <Flex justify="space-between" align="center" style={{ marginBottom: 20 }}>
-        <Button
-          icon={<ArrowLeftOutlined />}
-          onClick={onBackToStudy}
-          style={{ borderRadius: 10, background: 'rgba(255, 255, 255, 0.05)' }}
-        >
-          Quay lại học từ vựng
-        </Button>
-        <Space size={8}>
-          <Tag color="purple" style={{ borderRadius: 12, padding: '4px 10px', fontSize: '0.8rem', fontWeight: 600 }}>
-            IELTS Exam Arena
-          </Tag>
-          {geminiApiKey ? (
-            <Tag color="success" style={{ borderRadius: 12, padding: '4px 10px', fontSize: '0.8rem' }}>
-              Gemini AI Sẵn sàng
-            </Tag>
-          ) : (
-            <Tag color="warning" style={{ borderRadius: 12, padding: '4px 10px', fontSize: '0.8rem' }}>
-              Chế độ Ngoại tuyến (Offline AI)
-            </Tag>
-          )}
-        </Space>
-      </Flex>
-
-      {/* Hero Title */}
-      <Card
-        style={{
-          borderRadius: 20,
-          background: 'linear-gradient(135deg, rgba(30, 27, 75, 0.85) 0%, rgba(22, 20, 42, 0.95) 100%)',
-          border: '1px solid rgba(124, 106, 247, 0.3)',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.35)',
-          marginBottom: 24,
-        }}
-        styles={{ body: { padding: '24px 28px' } }}
-      >
-        <Flex align="center" gap={16} wrap="wrap">
-          <div
-            style={{
-              width: 56,
-              height: 56,
-              borderRadius: 16,
-              background: 'linear-gradient(135deg, #7c6af7 0%, #5b52e0 100%)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '1.8rem',
-              boxShadow: '0 4px 16px rgba(124, 106, 247, 0.4)',
-            }}
-          >
-            📝
-          </div>
-          <Flex vertical style={{ flex: 1, minWidth: 240 }}>
-            <Title level={3} style={{ margin: 0, color: '#ffffff', fontWeight: 700, letterSpacing: '-0.02em' }}>
-              Phòng Kiểm Tra Năng Lực AI
-            </Title>
-            <Paragraph style={{ margin: '4px 0 0', color: '#9fa8c7', fontSize: '0.92rem' }}>
-              Kiểm tra khả năng vận dụng thực tế các từ vựng đã học với 3 dạng đề học thuật IELTS: Điền từ, Sắp xếp câu, và Dịch câu nâng cao.
-            </Paragraph>
-          </Flex>
-        </Flex>
-      </Card>
-
-      {/* Notice if no mastered words */}
-      {masteredWords.length === 0 && (
-        <Alert
-          type="info"
-          showIcon
-          icon={<InfoCircleOutlined style={{ color: '#7c6af7', fontSize: '1.2rem' }} />}
-          style={{
-            marginBottom: 24,
-            borderRadius: 14,
-            background: 'rgba(124, 106, 247, 0.12)',
-            border: '1px solid rgba(124, 106, 247, 0.25)',
-          }}
-          title={
-            <Text strong style={{ color: '#ffffff' }}>
-              Bạn chưa có từ vựng nào đạt trạng thái &quot;Đã thuộc&quot;
-            </Text>
-          }
-          description={
-            <Flex vertical gap={6} style={{ marginTop: 4 }}>
-              <Text style={{ color: '#c5cae9', fontSize: '0.88rem' }}>
-                Hệ thống mặc định ưu tiên kiểm tra các từ bạn đã thuộc kỹ. Tuy nhiên, bạn hoàn toàn có thể thi thử ngay với danh sách từ vựng hiện có để làm quen với phòng thi!
-              </Text>
-            </Flex>
-          }
-        />
-      )}
-
-      {/* Configuration Form Card */}
-      <Card
-        style={{
-          borderRadius: 20,
-          background: 'rgba(22, 20, 42, 0.85)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          boxShadow: '0 4px 24px rgba(0, 0, 0, 0.25)',
-        }}
-        styles={{ body: { padding: '24px 28px' } }}
-      >
-        <Flex vertical gap={24}>
-          {/* Section: Word Count */}
-          <Flex vertical gap={8}>
-            <Flex justify="space-between" align="center">
-              <Space size={8}>
-                <BookOutlined style={{ color: '#7c6af7' }} />
-                <Text strong style={{ color: '#ffffff', fontSize: '0.95rem' }}>
-                  Số lượng câu hỏi / từ vựng:
+    <>
+      <div className="exam-setup-split">
+        {/* LEFT COLUMN: Exam Configuration Workspace */}
+        <div className="exam-surface-card">
+          <Flex vertical gap={20}>
+            {/* Top Title + History & Back actions */}
+            <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
+              <div>
+                <Title
+                  level={3}
+                  style={{
+                    margin: 0,
+                    color: 'var(--text-primary)',
+                    fontFamily: 'var(--font-display)',
+                    fontWeight: 700,
+                    letterSpacing: '-0.02em',
+                  }}
+                >
+                  Bài kiểm tra TOEIC AI
+                </Title>
+                <Text type="secondary" style={{ fontSize: '0.86rem' }}>
+                  Luyện phản xạ từ vựng công sở qua chọn cụm từ, tự gõ điền từ và viết câu tình huống.
                 </Text>
-              </Space>
-              <Text type="secondary" style={{ fontSize: '0.82rem' }}>
-                Khả dụng trong kho: <strong style={{ color: '#2ed573' }}>{eligiblePool.length}</strong> từ
-              </Text>
-            </Flex>
-            <Radio.Group
-              value={examSettings.wordCount || 10}
-              onChange={e => updateSetting('wordCount', e.target.value)}
-              buttonStyle="solid"
-              style={{ width: '100%' }}
-            >
-              <Flex gap={10} wrap="wrap">
-                {[5, 10, 15, 20].map(cnt => (
-                  <Radio.Button
-                    key={cnt}
-                    value={cnt}
-                    style={{
-                      flex: 1,
-                      minWidth: 70,
-                      textAlign: 'center',
-                      borderRadius: 10,
-                      height: 40,
-                      lineHeight: '38px',
-                      fontWeight: 600,
-                    }}
+              </div>
+
+              <Space size={8} wrap>
+                {onOpenHistory && (
+                  <Button
+                    icon={<HistoryOutlined />}
+                    onClick={onOpenHistory}
                   >
-                    {cnt} từ
-                  </Radio.Button>
-                ))}
-              </Flex>
-            </Radio.Group>
-          </Flex>
+                    Lịch sử (<span className="exam-mono-num">{historyCount}</span>)
+                  </Button>
+                )}
+                {onBackToStudy && (
+                  <Button
+                    icon={<ArrowLeftOutlined />}
+                    onClick={onBackToStudy}
+                  >
+                    Học từ vựng
+                  </Button>
+                )}
+              </Space>
+            </Flex>
 
-          <Divider style={{ margin: '4px 0', borderColor: 'rgba(255, 255, 255, 0.06)' }} />
-
-          {/* Section: Selection Mode */}
-          <Flex vertical gap={10}>
-            <Space size={8}>
-              <SettingOutlined style={{ color: '#f5a623' }} />
-              <Text strong style={{ color: '#ffffff', fontSize: '0.95rem' }}>
-                Phương thức chọn từ vựng:
-              </Text>
-            </Space>
-            <Radio.Group
-              value={examSettings.selectionMode || 'random'}
-              onChange={e => updateSetting('selectionMode', e.target.value)}
-              style={{ width: '100%' }}
-            >
-              <Flex vertical gap={10}>
-                <Radio value="random" style={{ color: '#e8eaf6' }}>
-                  <Space vertical align="start" size={2}>
-                    <Text strong style={{ color: '#e8eaf6' }}>Ngẫu nhiên (Khuyên dùng)</Text>
-                    <Text type="secondary" style={{ fontSize: '0.82rem' }}>
-                      Bốc ngẫu nhiên các từ vựng đủ điều kiện để kiểm tra phản xạ toàn diện.
+            {/* Word Pool & Topic Selection inside .exam-inset-box */}
+            <div className="exam-inset-box">
+              <Flex vertical gap={14}>
+                <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+                  <Space size={8}>
+                    <BookOutlined style={{ color: 'var(--brand-accent)' }} />
+                    <Text strong style={{ color: 'var(--text-primary)', fontSize: '0.92rem' }}>
+                      Nguồn từ vựng &amp; Chủ đề
                     </Text>
                   </Space>
-                </Radio>
-                <Radio value="due_or_oldest" style={{ color: '#e8eaf6' }}>
-                  <Space vertical align="start" size={2}>
-                    <Text strong style={{ color: '#e8eaf6' }}>Theo hạn kiểm tra / Học lâu nhất</Text>
-                    <Text type="secondary" style={{ fontSize: '0.82rem' }}>
-                      Ưu tiên những từ học từ lâu hoặc đã đến hạn ôn tập định kỳ 14 ngày.
-                    </Text>
-                  </Space>
-                </Radio>
-                <Radio value="manual" style={{ color: '#e8eaf6' }}>
-                  <Space vertical align="start" size={2}>
-                    <Text strong style={{ color: '#e8eaf6' }}>Tự chọn thủ công</Text>
-                    <Text type="secondary" style={{ fontSize: '0.82rem' }}>
-                      Tự tích chọn danh sách các từ vựng cụ thể mà bạn muốn AI ra đề kiểm tra.
-                    </Text>
-                  </Space>
-                </Radio>
-              </Flex>
-            </Radio.Group>
 
-            {/* Manual Selection Interface */}
-            {examSettings.selectionMode === 'manual' && (
-              <Card
-                size="small"
-                style={{
-                  marginTop: 10,
-                  borderRadius: 14,
-                  background: 'rgba(15, 17, 23, 0.75)',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
-                }}
-                styles={{ body: { padding: 14 } }}
-              >
-                <Flex vertical gap={10}>
-                  <Flex justify="space-between" align="center">
-                    <Text strong style={{ color: '#c5cae9', fontSize: '0.85rem' }}>
-                      Đã chọn: <span style={{ color: '#7c6af7' }}>{(examSettings.manualWordIds || []).length}</span> từ
-                    </Text>
-                    <Space size={8}>
-                      <Button
-                        size="small"
-                        type="link"
-                        onClick={() => {
-                          const ids = manualCandidates.slice(0, examSettings.wordCount || 10).map(w => w.id);
-                          updateSetting('manualWordIds', ids);
+                  <Space size={6} wrap>
+                    <Tag
+                      className="exam-mono-num"
+                      style={{
+                        margin: 0,
+                        borderRadius: 'var(--radius-pill)',
+                        background: 'var(--brand-tint)',
+                        borderColor: 'var(--brand-border)',
+                        color: 'var(--brand-fg)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Khả dụng: {eligiblePool.length} từ
+                    </Tag>
+                    <Tooltip title="Ưu tiên từ có bộ đếm thấp nhất, đồng thời đẩy các từ hay sai/yếu lên trước trong cùng mức bộ đếm.">
+                      <Tag
+                        className="exam-mono-num"
+                        style={{
+                          margin: 0,
+                          borderRadius: 'var(--radius-pill)',
+                          background: 'var(--quiz-tint)',
+                          borderColor: 'var(--quiz-border)',
+                          color: 'var(--quiz-accent)',
+                          fontWeight: 600,
+                          cursor: 'help',
                         }}
                       >
-                        Chọn nhanh {examSettings.wordCount || 10} từ đầu
-                      </Button>
-                      <Button
-                        size="small"
-                        type="link"
-                        danger
-                        onClick={() => updateSetting('manualWordIds', [])}
-                      >
-                        Bỏ chọn hết
-                      </Button>
-                    </Space>
+                        <ThunderboltOutlined style={{ marginRight: 4 }} />
+                        Bộ đếm thấp ({lowCounterStats.minCount}): {lowCounterStats.priorityWordCount} từ
+                      </Tag>
+                    </Tooltip>
+                  </Space>
+                </Flex>
+
+                {masteredWords.length === 0 && (
+                  <Flex align="center" gap={8}>
+                    <InfoCircleOutlined style={{ color: 'var(--info)', flexShrink: 0 }} />
+                    <Text type="secondary" style={{ fontSize: '0.82rem' }}>
+                      Chưa có từ &quot;Đã thuộc&quot;; hệ thống tự dùng từ đang có để bạn thi thử ngay.
+                    </Text>
+                  </Flex>
+                )}
+
+                <Flex gap={12} wrap="wrap">
+                  <Flex vertical gap={6} style={{ flex: '1 1 220px' }}>
+                    <Text type="secondary" style={{ fontSize: '0.8rem', fontWeight: 500 }}>
+                      Lọc theo chủ đề
+                    </Text>
+                    <Select
+                      value={examSettings.topicFilter || 'all'}
+                      onChange={val => updateSetting('topicFilter', val)}
+                      style={{ width: '100%' }}
+                      options={[
+                        { label: 'Tất cả chủ đề', value: 'all' },
+                        ...topics.map(t => ({ label: `Chủ đề: ${t}`, value: t })),
+                      ]}
+                    />
                   </Flex>
 
-                  <Select
-                    mode="multiple"
-                    allowClear
-                    placeholder="Tìm kiếm và chọn từ vựng..."
-                    style={{ width: '100%' }}
-                    value={examSettings.manualWordIds || []}
-                    onChange={val => updateSetting('manualWordIds', val)}
-                    onSearch={v => setManualSearch(v)}
-                    filterOption={false}
-                    maxTagCount={6}
-                    options={manualCandidates.map(w => ({
-                      label: `${w.word} — ${w.vi}`,
-                      value: w.id,
-                    }))}
+                  <Flex vertical gap={6} style={{ flex: '1 1 220px' }}>
+                    <Text type="secondary" style={{ fontSize: '0.8rem', fontWeight: 500 }}>
+                      Cách chọn từ
+                    </Text>
+                    <Select
+                      value={selectionMode}
+                      onChange={val => updateSetting('selectionMode', val)}
+                      style={{ width: '100%' }}
+                      options={[
+                        { label: 'Ngẫu nhiên (Khuyên dùng)', value: 'random' },
+                        { label: 'Ưu tiên bộ đếm thấp / Lâu chưa ôn', value: 'due_or_oldest' },
+                        { label: 'Tự chọn thủ công', value: 'manual' },
+                      ]}
+                    />
+                  </Flex>
+                </Flex>
+
+                {/* Manual word picker */}
+                {selectionMode === 'manual' && (
+                  <Flex vertical gap={8} style={{ paddingTop: 4 }}>
+                    <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+                      <Text strong style={{ color: 'var(--text-secondary)', fontSize: '0.82rem' }}>
+                        Đã chọn: <span className="exam-mono-num" style={{ color: 'var(--brand-accent)' }}>{(examSettings.manualWordIds || []).length}</span> từ
+                      </Text>
+                      <Space size={8}>
+                        <Button
+                          size="small"
+                          type="link"
+                          onClick={() => {
+                            const ids = manualCandidates.slice(0, requestedCount).map(w => w.id);
+                            updateSetting('manualWordIds', ids);
+                          }}
+                        >
+                          Chọn nhanh {requestedCount} từ đầu
+                        </Button>
+                        <Button
+                          size="small"
+                          type="link"
+                          danger
+                          onClick={() => updateSetting('manualWordIds', [])}
+                        >
+                          Bỏ chọn hết
+                        </Button>
+                      </Space>
+                    </Flex>
+
+                    <Select
+                      mode="multiple"
+                      allowClear
+                      placeholder="Tìm kiếm và chọn từ vựng..."
+                      style={{ width: '100%' }}
+                      value={examSettings.manualWordIds || []}
+                      onChange={val => updateSetting('manualWordIds', val)}
+                      onSearch={v => setManualSearch(v)}
+                      filterOption={false}
+                      maxTagCount={6}
+                      options={manualCandidates.map(w => ({
+                        label: `${w.word} — ${w.vi}`,
+                        value: w.id,
+                      }))}
+                    />
+                  </Flex>
+                )}
+
+                {/* Toggle include learning words */}
+                {masteredWords.length > 0 && (
+                  <Flex justify="space-between" align="center" gap={12}>
+                    <Text style={{ color: 'var(--text-secondary)', fontSize: '0.84rem' }}>
+                      Gộp thêm từ &quot;Đang học&quot; (<span className="exam-mono-num">{learningWords.length}</span> từ)
+                    </Text>
+                    <Switch
+                      size="small"
+                      checked={includeLearningWords}
+                      onChange={setIncludeLearningWords}
+                    />
+                  </Flex>
+                )}
+
+                {/* Toggle active recall hide target word */}
+                <Flex justify="space-between" align="center" gap={12}>
+                  <Text style={{ color: 'var(--text-secondary)', fontSize: '0.84rem' }}>
+                    Ẩn từ mục tiêu ở phần viết câu (Khuyên dùng)
+                  </Text>
+                  <Switch
+                    size="small"
+                    checked={examSettings.activeRecallHideTarget !== false}
+                    onChange={(val) => updateSetting('activeRecallHideTarget', val)}
                   />
                 </Flex>
-              </Card>
-            )}
-          </Flex>
-
-          <Divider style={{ margin: '4px 0', borderColor: 'rgba(255, 255, 255, 0.06)' }} />
-
-          {/* Section: Question Types */}
-          <Flex vertical gap={10}>
-            <Space size={8}>
-              <AppstoreOutlined style={{ color: '#2ed573' }} />
-              <Text strong style={{ color: '#ffffff', fontSize: '0.95rem' }}>
-                Dạng bài kiểm tra kích hoạt:
-              </Text>
-            </Space>
-            <Checkbox.Group
-              value={examSettings.enabledTypes || ['fill_blank', 'reorder', 'translate']}
-              onChange={vals => updateSetting('enabledTypes', vals)}
-              style={{ width: '100%' }}
-            >
-              <Flex vertical gap={8}>
-                <Checkbox value="fill_blank" style={{ color: '#e8eaf6' }}>
-                  <Text style={{ color: '#e8eaf6' }}>
-                    <strong>Điền từ vào chỗ trống:</strong> Chọn từ thích hợp vào câu ngữ cảnh học thuật IELTS Band 7.5+.
-                  </Text>
-                </Checkbox>
-                <Checkbox value="reorder" style={{ color: '#e8eaf6' }}>
-                  <Text style={{ color: '#e8eaf6' }}>
-                    <strong>Sắp xếp câu:</strong> Ghép các thẻ từ xáo trộn để tạo thành câu hoàn chỉnh chứa từ mục tiêu.
-                  </Text>
-                </Checkbox>
-                <Checkbox value="translate" style={{ color: '#e8eaf6' }}>
-                  <Text style={{ color: '#e8eaf6' }}>
-                    <strong>Dịch câu Việt -&gt; Anh:</strong> Thử thách dịch câu học thuật, được AI chấm điểm chi tiết (1-10) và gợi ý câu Band 8.5+.
-                  </Text>
-                </Checkbox>
               </Flex>
-            </Checkbox.Group>
-          </Flex>
+            </div>
 
-          <Divider style={{ margin: '4px 0', borderColor: 'rgba(255, 255, 255, 0.06)' }} />
-
-          {/* Section: Topic & Timer Filters */}
-          <Flex gap={16} wrap="wrap">
-            <Flex vertical gap={8} style={{ flex: 1, minWidth: 240 }}>
-              <Text strong style={{ color: '#ffffff', fontSize: '0.9rem' }}>
-                Chủ đề từ vựng:
-              </Text>
-              <Select
-                value={examSettings.topicFilter || 'all'}
-                onChange={val => updateSetting('topicFilter', val)}
-                style={{ width: '100%', borderRadius: 10 }}
-                options={[
-                  { label: 'Tất cả chủ đề', value: 'all' },
-                  ...topics.map(t => ({ label: `Chủ đề: ${t}`, value: t })),
-                ]}
-              />
-            </Flex>
-
-            <Flex vertical gap={8} style={{ flex: 1, minWidth: 240 }}>
-              <Space size={6}>
-                <ClockCircleOutlined style={{ color: '#a89af5' }} />
-                <Text strong style={{ color: '#ffffff', fontSize: '0.9rem' }}>
-                  Chế độ thời gian:
+            {/* Interactive Exam Type Cards (.exam-type-grid) */}
+            <Flex vertical gap={10}>
+              <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+                <Space size={8}>
+                  <AppstoreOutlined style={{ color: 'var(--brand-accent)' }} />
+                  <Text strong style={{ color: 'var(--text-primary)', fontSize: '0.92rem' }}>
+                    Dạng bài kiểm tra
+                  </Text>
+                </Space>
+                <Text type="secondary" style={{ fontSize: '0.78rem' }}>
+                  Chọn ít nhất 1 dạng bài
                 </Text>
-              </Space>
-              <Radio.Group
-                value={examSettings.timerMode || 'none'}
-                onChange={e => updateSetting('timerMode', e.target.value)}
-                buttonStyle="solid"
-                style={{ width: '100%' }}
+              </Flex>
+
+              <div
+                className="exam-type-grid"
+                style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(185px, 100%), 1fr))' }}
               >
-                <Flex gap={8}>
-                  <Radio.Button value="none" style={{ flex: 1, textAlign: 'center', borderRadius: 10 }}>
-                    Tự do
-                  </Radio.Button>
-                  <Radio.Button value="countdown" style={{ flex: 1, textAlign: 'center', borderRadius: 10 }}>
-                    Đếm ngược (1.5p/câu)
-                  </Radio.Button>
-                </Flex>
-              </Radio.Group>
+                {EXAM_TYPE_CARDS.map((card) => {
+                  const isSelected = activeTypes.includes(card.value);
+                  const IconComp = card.icon;
+                  return (
+                    <button
+                      key={card.value}
+                      type="button"
+                      className={`exam-type-card${isSelected ? ' active' : ''}`}
+                      onClick={() => handleToggleType(card.value)}
+                      aria-pressed={isSelected}
+                    >
+                      <Flex justify="space-between" align="center" style={{ width: '100%' }}>
+                        <Space size={8}>
+                          <IconComp style={{ fontSize: '1rem' }} />
+                          <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>
+                            {card.title}
+                          </span>
+                        </Space>
+                        {isSelected && (
+                          <CheckCircleOutlined style={{ fontSize: '0.95rem' }} />
+                        )}
+                      </Flex>
+                      <Text
+                        style={{
+                          fontSize: '0.8rem',
+                          color: 'var(--text-secondary)',
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        {card.description}
+                      </Text>
+                    </button>
+                  );
+                })}
+              </div>
+            </Flex>
+
+            {/* Question Count & Time Limit Controls */}
+            <Flex vertical gap={16}>
+              <Flex vertical gap={8}>
+                <Text strong style={{ color: 'var(--text-primary)', fontSize: '0.9rem' }}>
+                  Số lượng câu hỏi
+                </Text>
+                <Radio.Group
+                  value={requestedCount}
+                  onChange={e => updateSetting('wordCount', e.target.value)}
+                  buttonStyle="solid"
+                  disabled={selectionMode === 'manual'}
+                  style={{ width: '100%' }}
+                >
+                  <Flex gap={8} wrap="wrap">
+                    {QUESTION_COUNT_OPTIONS.map((cnt) => (
+                      <Radio.Button
+                        key={cnt}
+                        value={cnt}
+                        className="exam-mono-num"
+                        style={{
+                          minWidth: 92,
+                          textAlign: 'center',
+                          borderRadius: 'var(--radius-md)',
+                          fontWeight: 600,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {cnt} câu
+                      </Radio.Button>
+                    ))}
+                  </Flex>
+                </Radio.Group>
+              </Flex>
+
+              <Flex vertical gap={8}>
+                <Space size={6}>
+                  <ClockCircleOutlined style={{ color: 'var(--quiz-accent)' }} />
+                  <Text strong style={{ color: 'var(--text-primary)', fontSize: '0.9rem' }}>
+                    Giới hạn thời gian
+                  </Text>
+                </Space>
+                <Radio.Group
+                  value={timerMode}
+                  onChange={e => updateSetting('timerMode', e.target.value)}
+                  buttonStyle="solid"
+                  style={{ width: '100%' }}
+                >
+                  <Flex gap={8} wrap="wrap">
+                    {TIMER_OPTIONS.map((opt) => (
+                      <Radio.Button
+                        key={opt.value}
+                        value={opt.value}
+                        style={{
+                          minWidth: 100,
+                          textAlign: 'center',
+                          borderRadius: 'var(--radius-md)',
+                          fontWeight: 600,
+                          fontSize: '0.82rem',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {opt.label}
+                      </Radio.Button>
+                    ))}
+                  </Flex>
+                </Radio.Group>
+              </Flex>
             </Flex>
           </Flex>
+        </div>
 
-          {/* Toggle include learning words if mastered words exists */}
-          {masteredWords.length > 0 && (
-            <Flex
-              justify="space-between"
-              align="center"
+        {/* RIGHT COLUMN: Sticky Launchpad */}
+        <div className="exam-surface-card exam-sidebar-sticky">
+          <Flex vertical gap={16}>
+            <Flex justify="space-between" align="center">
+              <Title level={4} style={{ margin: 0, color: 'var(--text-primary)', fontWeight: 700 }}>
+                Tổng quan bài thi
+              </Title>
+              <Tag
+                style={{
+                  margin: 0,
+                  borderRadius: 'var(--radius-pill)',
+                  background: 'var(--quiz-tint)',
+                  borderColor: 'var(--quiz-border)',
+                  color: 'var(--quiz-accent)',
+                  fontWeight: 600,
+                }}
+              >
+                TOEIC Arena
+              </Tag>
+            </Flex>
+
+            <div className="bento-kpi-grid">
+              <div className="exam-metric-box">
+                <Text type="secondary" style={{ fontSize: '0.76rem' }}>Số câu</Text>
+                <Text strong className="exam-mono-num" style={{ fontSize: '1.05rem', color: 'var(--text-primary)' }}>
+                  {readiness.actualCount} câu
+                </Text>
+              </div>
+              <div className="exam-metric-box">
+                <Text type="secondary" style={{ fontSize: '0.76rem' }}>Thời gian</Text>
+                <Text strong style={{ fontSize: '0.95rem', color: 'var(--text-primary)' }}>
+                  {formatTimerSummary(timerMode)}
+                </Text>
+              </div>
+            </div>
+
+            <div className="exam-inset-box">
+              <Flex vertical gap={10}>
+                <Flex justify="space-between" gap={8}>
+                  <Text type="secondary" style={{ fontSize: '0.82rem' }}>Dạng bài</Text>
+                  <Text strong style={{ fontSize: '0.82rem', color: 'var(--text-primary)', textAlign: 'right' }}>
+                    {selectedTypesLabel}
+                  </Text>
+                </Flex>
+                <Flex justify="space-between" gap={8}>
+                  <Text type="secondary" style={{ fontSize: '0.82rem' }}>Nguồn từ vựng</Text>
+                  <Text strong style={{ fontSize: '0.82rem', color: 'var(--text-primary)', textAlign: 'right' }}>
+                    {examSettings.topicFilter && examSettings.topicFilter !== 'all'
+                      ? examSettings.topicFilter
+                      : 'Tất cả chủ đề'} ({selectionModeLabel})
+                  </Text>
+                </Flex>
+              </Flex>
+            </div>
+
+            {/* API Readiness & Settings Shortcut */}
+            <div
+              className="exam-inset-box"
               style={{
-                padding: '12px 16px',
-                borderRadius: 12,
-                background: 'rgba(255, 255, 255, 0.03)',
-                border: '1px solid rgba(255, 255, 255, 0.06)',
+                background: readiness.hasApiKey ? 'var(--success-tint)' : 'var(--quiz-tint)',
+                borderColor: readiness.hasApiKey ? 'var(--success-border)' : 'var(--quiz-border)',
               }}
             >
-              <Flex vertical gap={2}>
-                <Text strong style={{ color: '#e8eaf6', fontSize: '0.88rem' }}>
-                  Cho phép thi thử với cả từ &quot;Đang học&quot;
-                </Text>
-                <Text type="secondary" style={{ fontSize: '0.8rem' }}>
-                  Hiện có {masteredWords.length} từ đã thuộc và {learningWords.length} từ đang học.
-                </Text>
-              </Flex>
-              <Switch
-                checked={includeLearningWords}
-                onChange={setIncludeLearningWords}
-              />
-            </Flex>
-          )}
+              <Flex justify="space-between" align="center" gap={10}>
+                <Flex vertical gap={2}>
+                  <Space size={6}>
+                    <KeyOutlined
+                      style={{
+                        color: readiness.hasApiKey ? 'var(--success)' : 'var(--quiz-accent)',
+                        fontSize: '0.85rem',
+                      }}
+                    />
+                    <Text
+                      strong
+                      style={{
+                        fontSize: '0.82rem',
+                        color: readiness.hasApiKey ? 'var(--success)' : 'var(--quiz-accent)',
+                      }}
+                    >
+                      {readiness.hasApiKey ? 'Gemini AI Sẵn sàng' : 'Chế độ Offline AI'}
+                    </Text>
+                  </Space>
+                  <Text type="secondary" style={{ fontSize: '0.76rem' }}>
+                    {readiness.hasApiKey
+                      ? 'Sinh đề và chấm dịch câu bằng Gemini.'
+                      : 'Dùng bộ câu mẫu nội bộ, hoặc thêm API Key.'}
+                  </Text>
+                </Flex>
 
-          {/* Start Exam Button */}
+                <Button
+                  size="small"
+                  icon={<SettingOutlined />}
+                  onClick={openApiModal}
+                >
+                  Cài đặt
+                </Button>
+              </Flex>
+            </div>
+
+            <Button
+              type="primary"
+              size="large"
+              block
+              icon={<RocketOutlined />}
+              onClick={handleStart}
+              disabled={!readiness.isReady}
+              style={{
+                height: 46,
+                borderRadius: 'var(--radius-md)',
+                fontWeight: 600,
+              }}
+            >
+              Bắt đầu làm bài
+            </Button>
+          </Flex>
+        </div>
+      </div>
+
+      {/* Gemini API Key Quick Config Modal */}
+      <Modal
+        title="Cấu hình Gemini API Key"
+        open={apiModalOpen}
+        onCancel={() => setApiModalOpen(false)}
+        footer={[
+          <Button key="cancel" onClick={() => setApiModalOpen(false)}>
+            Đóng
+          </Button>,
           <Button
+            key="save"
             type="primary"
-            size="large"
-            icon={<RocketOutlined style={{ fontSize: '1.2rem' }} />}
-            onClick={handleStart}
-            style={{
-              height: 52,
-              borderRadius: 14,
-              fontSize: '1.05rem',
-              fontWeight: 700,
-              background: 'linear-gradient(135deg, #7c6af7 0%, #5b52e0 100%)',
-              border: 'none',
-              boxShadow: '0 6px 20px rgba(124, 106, 247, 0.45)',
-              marginTop: 10,
-            }}
+            loading={testingApi}
+            onClick={handleSaveApiKey}
           >
-            Bắt đầu làm bài thi ({examSettings.selectionMode === 'manual' ? (examSettings.manualWordIds || []).length : (examSettings.wordCount || 10)} câu)
-          </Button>
+            {apiKeyDraft.trim() ? 'Kiểm tra & Lưu' : 'Dùng Offline AI'}
+          </Button>,
+        ]}
+      >
+        <Flex vertical gap={12} style={{ paddingTop: 8 }}>
+          <Text type="secondary" style={{ fontSize: '0.85rem' }}>
+            Nhập Gemini API Key từ Google AI Studio để tạo câu hỏi TOEIC linh hoạt và chấm bài dịch tự nhiên. Để trống nếu muốn dùng chế độ Offline AI.
+          </Text>
+          <Input.Password
+            placeholder="AIzaSy..."
+            value={apiKeyDraft}
+            onChange={(e) => {
+              setApiKeyDraft(e.target.value);
+              setApiModalError('');
+            }}
+            onPressEnter={handleSaveApiKey}
+          />
+          {apiModalError && (
+            <Text style={{ color: 'var(--danger)', fontSize: '0.82rem' }}>
+              {apiModalError}
+            </Text>
+          )}
         </Flex>
-      </Card>
-    </div>
+      </Modal>
+    </>
   );
 }

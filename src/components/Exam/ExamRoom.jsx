@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  Card,
   Flex,
   Typography,
   Button,
@@ -18,48 +17,88 @@ import {
   LeftOutlined,
   RightOutlined,
   SendOutlined,
-  UndoOutlined,
-  DeleteOutlined,
   BulbOutlined,
+  EyeOutlined,
+  FlagOutlined,
 } from '@ant-design/icons';
+import { buildProgressiveWordHint } from './examHelpers';
 
 const { Text } = Typography;
 const { TextArea } = Input;
 
+function renderBlankPrompt(prompt, answerValue) {
+  const displayVal = typeof answerValue === 'string' && answerValue.trim().length > 0
+    ? answerValue.trim()
+    : '';
+
+  return (prompt || '').split(/_{3,}/).map((part, pIdx, arr) => (
+    <span key={pIdx}>
+      {part}
+      {pIdx < arr.length - 1 && (
+        <span
+          style={{
+            display: 'inline-block',
+            minWidth: 88,
+            padding: '0 10px',
+            margin: '0 4px',
+            borderBottom: '2px solid var(--brand-accent)',
+            color: displayVal ? 'var(--brand-accent)' : 'var(--text-muted)',
+            fontFamily: 'var(--font-sans)',
+            fontWeight: 700,
+            textAlign: 'center',
+          }}
+        >
+          {displayVal || '_______'}
+        </span>
+      )}
+    </span>
+  ));
+}
+
+function hasUsedTargetWord(sentence, targetWord) {
+  const cleanTarget = (targetWord || '').trim().toLowerCase();
+  if (!cleanTarget) return false;
+  return (sentence || '').toLowerCase().includes(cleanTarget);
+}
+
+function getInitialSeconds(timerMode, questionCount) {
+  if (timerMode === '5m') return 5 * 60;
+  if (timerMode === '10m') return 10 * 60;
+  if (timerMode === '15m') return 15 * 60;
+  if (timerMode === 'countdown') return questionCount * 90;
+  return 0;
+}
+
 export default function ExamRoom({
   questions = [],
   timerMode = 'none',
+  activeRecallHideTarget = true,
   onSubmitExam,
   onExitExam,
 }) {
+  const hasTimer = Boolean(timerMode && timerMode !== 'none');
   const [currentIndex, setCurrentIndex] = useState(0);
   const [userAnswers, setUserAnswers] = useState({});
-  const [reorderState, setReorderState] = useState(() => {
-    const initialReorder = {};
-    questions.forEach((q) => {
-      if (q.type === 'reorder') {
-        const tokens = (q.scrambledTokens || []).map((tok, idx) => ({
-          id: `${q.id}_t_${idx}`,
-          text: tok,
-        }));
-        initialReorder[q.id] = {
-          poolTokens: tokens,
-          selectedTokens: [],
-        };
-      }
-    });
-    return initialReorder;
-  });
-  const [secondsRemaining, setSecondsRemaining] = useState(() => {
-    return timerMode === 'countdown' ? questions.length * 90 : 0;
-  });
+  const [hintLevels, setHintLevels] = useState({});
+  const [flaggedIds, setFlaggedIds] = useState({});
+  const [secondsRemaining, setSecondsRemaining] = useState(() =>
+    getInitialSeconds(timerMode, questions.length)
+  );
 
   const timerRef = useRef(null);
   const hasAutoSubmitted = useRef(false);
-
-  // Countdown timer
+  const userAnswersRef = useRef(userAnswers);
+  const hintLevelsRef = useRef(hintLevels);
   useEffect(() => {
-    if (timerMode !== 'countdown') return;
+    userAnswersRef.current = userAnswers;
+  }, [userAnswers]);
+  useEffect(() => {
+    hintLevelsRef.current = hintLevels;
+  }, [hintLevels]);
+
+  // Countdown timer & auto-submit
+  useEffect(() => {
+    if (!hasTimer) return undefined;
 
     timerRef.current = setInterval(() => {
       setSecondsRemaining((prev) => {
@@ -67,13 +106,14 @@ export default function ExamRoom({
           clearInterval(timerRef.current);
           if (!hasAutoSubmitted.current) {
             hasAutoSubmitted.current = true;
-            Modal.warning({
-              title: 'Hết giờ làm bài!',
-              content: 'Thời gian thi đã kết thúc. Bài làm của bạn đang được tự động gửi đến AI để chấm điểm.',
-              okText: 'Xem kết quả',
-              onOk: () => onSubmitExam(userAnswers),
-            });
-            onSubmitExam(userAnswers);
+            setTimeout(() => {
+              Modal.warning({
+                title: 'Hết giờ làm bài!',
+                content: 'Thời gian thi đã kết thúc. Bài làm của bạn đang được tự động gửi đến AI để chấm điểm.',
+                okText: 'Xem kết quả',
+              });
+              onSubmitExam(userAnswersRef.current, hintLevelsRef.current);
+            }, 0);
           }
           return 0;
         }
@@ -84,7 +124,7 @@ export default function ExamRoom({
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [timerMode, onSubmitExam, userAnswers]);
+  }, [hasTimer, onSubmitExam]);
 
   const currentQ = questions[currentIndex] || null;
 
@@ -114,8 +154,12 @@ export default function ExamRoom({
   }, [questions, userAnswers]);
 
   const unansweredCount = questions.length - answeredCount;
+  const flaggedCount = useMemo(
+    () => questions.filter((q) => Boolean(flaggedIds[q.id])).length,
+    [questions, flaggedIds]
+  );
 
-  // Handlers for question types
+  // Handlers
   const handleSelectOption = (opt) => {
     if (!currentQ) return;
     setUserAnswers((prev) => ({
@@ -124,86 +168,7 @@ export default function ExamRoom({
     }));
   };
 
-  // Reorder handlers
-  const handleSelectPoolToken = (tokenObj) => {
-    if (!currentQ) return;
-    const qId = currentQ.id;
-    const cur = reorderState[qId] || { poolTokens: [], selectedTokens: [] };
-
-    const nextPool = cur.poolTokens.filter((t) => t.id !== tokenObj.id);
-    const nextSelected = [...cur.selectedTokens, tokenObj];
-
-    setReorderState((prev) => ({
-      ...prev,
-      [qId]: {
-        poolTokens: nextPool,
-        selectedTokens: nextSelected,
-      },
-    }));
-
-    const answerSentence = nextSelected.map((t) => t.text).join(' ');
-    setUserAnswers((prev) => ({
-      ...prev,
-      [qId]: answerSentence,
-    }));
-  };
-
-  const handleRemoveSelectedToken = (tokenObj) => {
-    if (!currentQ) return;
-    const qId = currentQ.id;
-    const cur = reorderState[qId] || { poolTokens: [], selectedTokens: [] };
-
-    const nextSelected = cur.selectedTokens.filter((t) => t.id !== tokenObj.id);
-    const nextPool = [...cur.poolTokens, tokenObj];
-
-    setReorderState((prev) => ({
-      ...prev,
-      [qId]: {
-        poolTokens: nextPool,
-        selectedTokens: nextSelected,
-      },
-    }));
-
-    const answerSentence = nextSelected.map((t) => t.text).join(' ');
-    setUserAnswers((prev) => ({
-      ...prev,
-      [qId]: answerSentence,
-    }));
-  };
-
-  const handleResetReorder = () => {
-    if (!currentQ) return;
-    const qId = currentQ.id;
-    const tokens = (currentQ.scrambledTokens || []).map((tok, idx) => ({
-      id: `${currentQ.id}_t_${idx}`,
-      text: tok,
-    }));
-    setReorderState((prev) => ({
-      ...prev,
-      [qId]: {
-        poolTokens: tokens,
-        selectedTokens: [],
-      },
-    }));
-    setUserAnswers((prev) => {
-      const copy = { ...prev };
-      delete copy[qId];
-      return copy;
-    });
-  };
-
-  const handleRemoveLastToken = () => {
-    if (!currentQ) return;
-    const qId = currentQ.id;
-    const cur = reorderState[qId];
-    if (!cur || cur.selectedTokens.length === 0) return;
-
-    const last = cur.selectedTokens[cur.selectedTokens.length - 1];
-    handleRemoveSelectedToken(last);
-  };
-
-  // Translation text handler
-  const handleTranslateChange = (e) => {
+  const handleTextChange = (e) => {
     if (!currentQ) return;
     const val = e.target.value;
     setUserAnswers((prev) => ({
@@ -212,300 +177,237 @@ export default function ExamRoom({
     }));
   };
 
+  const setQuestionHintLevel = (qId, level) => {
+    setHintLevels((prev) => ({
+      ...prev,
+      [qId]: level,
+    }));
+  };
+
+  const toggleFlag = (qId) => {
+    setFlaggedIds((prev) => ({
+      ...prev,
+      [qId]: !prev[qId],
+    }));
+  };
+
   const handleFinalSubmit = () => {
     if (timerRef.current) clearInterval(timerRef.current);
-    onSubmitExam(userAnswers);
+    onSubmitExam(userAnswers, hintLevels);
+  };
+
+  const handleConfirmExit = () => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    onExitExam();
   };
 
   if (!currentQ) {
     return null;
   }
 
-  // Type metadata
   const typeMeta = {
-    fill_blank: { label: 'Điền từ vào chỗ trống', color: 'blue' },
-    reorder: { label: 'Sắp xếp câu học thuật', color: 'green' },
-    translate: { label: 'Dịch câu Việt -> Anh', color: 'purple' },
+    fill_blank: { label: 'Chọn cụm & ngữ cảnh TOEIC', color: 'cyan' },
+    typed_recall: { label: 'Tự gõ điền vào câu', color: 'purple' },
+    translate: { label: 'Viết câu tình huống công sở', color: 'gold' },
   }[currentQ.type] || { label: 'Kiểm tra', color: 'default' };
 
+  const currentHintLevel = hintLevels[currentQ.id] || 0;
+  const shouldHideTarget = Boolean(activeRecallHideTarget && currentHintLevel < 2);
+  const isCurrentFlagged = Boolean(flaggedIds[currentQ.id]);
+  const progressPct = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
+
   return (
-    <div className="exam-room-container" style={{ maxWidth: 880, margin: '0 auto', padding: '16px 8px 48px' }}>
-      {/* Top Header */}
-      <Flex justify="space-between" align="center" style={{ marginBottom: 16 }} wrap="wrap" gap={12}>
-        <Flex align="center" gap={12}>
-          <Popconfirm
-            title="Thoát phòng thi?"
-            description="Toàn bộ tiến trình làm bài hiện tại sẽ bị hủy và không được lưu."
-            okText="Thoát"
-            cancelText="Làm tiếp"
-            okButtonProps={{ danger: true }}
-            onConfirm={onExitExam}
-          >
-            <Button
-              danger
-              icon={<CloseOutlined />}
-              style={{ borderRadius: 10, background: 'rgba(240, 82, 82, 0.1)' }}
-            >
-              Thoát
-            </Button>
-          </Popconfirm>
-
-          <Space size={6}>
-            <Text strong style={{ color: '#ffffff', fontSize: '0.95rem' }}>
-              IELTS Exam Arena
+    <div className="exam-room-split">
+      {/* LEFT STICKY RAIL */}
+      <aside className="exam-surface-card exam-sidebar-sticky">
+        <Flex vertical gap={16}>
+          {/* Live Timer */}
+          <Flex justify="space-between" align="center" gap={8}>
+            <Text strong style={{ color: 'var(--text-primary)', fontSize: '0.9rem' }}>
+              TOEIC Arena
             </Text>
-            <Tag color={typeMeta.color} style={{ borderRadius: 10, margin: 0, fontWeight: 600 }}>
-              {typeMeta.label}
-            </Tag>
-          </Space>
-        </Flex>
-
-        {/* Timer or Progress indicator */}
-        <Flex align="center" gap={12}>
-          {timerMode === 'countdown' && (
             <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '6px 14px',
-                borderRadius: 12,
-                background: secondsRemaining <= 60 ? 'rgba(240, 82, 82, 0.2)' : 'rgba(124, 106, 247, 0.15)',
-                border: secondsRemaining <= 60 ? '1px solid rgba(240, 82, 82, 0.5)' : '1px solid rgba(124, 106, 247, 0.3)',
-                color: secondsRemaining <= 60 ? '#f05252' : '#a89af5',
-                fontWeight: 700,
-                fontSize: '1rem',
-              }}
+              className={`exam-timer-pill${hasTimer && secondsRemaining <= 60 ? ' urgent' : ''}`}
             >
-              <ClockCircleOutlined style={{ fontSize: '1.1rem' }} />
-              <span>{formatTime(secondsRemaining)}</span>
+              <ClockCircleOutlined />
+              <span>{hasTimer ? formatTime(secondsRemaining) : 'Không giới hạn'}</span>
             </div>
-          )}
+          </Flex>
 
-          <div
-            style={{
-              padding: '6px 14px',
-              borderRadius: 12,
-              background: 'rgba(255, 255, 255, 0.05)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              color: '#c5cae9',
-              fontSize: '0.88rem',
-              fontWeight: 600,
-            }}
-          >
-            Đã làm: <strong style={{ color: '#2ed573' }}>{answeredCount}</strong>/{questions.length} câu
-          </div>
-        </Flex>
-      </Flex>
-
-      {/* Question Navigator Bar */}
-      <Card
-        size="small"
-        style={{
-          borderRadius: 16,
-          background: 'rgba(22, 20, 42, 0.75)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          marginBottom: 20,
-        }}
-        styles={{ body: { padding: '12px 16px' } }}
-      >
-        <Flex vertical gap={8}>
-          <Flex justify="space-between" align="center">
-            <Text style={{ fontSize: '0.82rem', color: '#9fa8c7' }}>
-              Danh sách câu hỏi:
-            </Text>
+          {/* Answered Progress */}
+          <Flex vertical gap={6}>
+            <Flex justify="space-between" align="center">
+              <Text style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                Đã làm{' '}
+                <strong className="exam-mono-num" style={{ color: 'var(--text-primary)' }}>
+                  {answeredCount}/{questions.length}
+                </strong>
+              </Text>
+              {flaggedCount > 0 && (
+                <Text className="exam-mono-num" style={{ fontSize: '0.78rem', color: 'var(--quiz-accent)', fontWeight: 600 }}>
+                  <FlagOutlined style={{ marginRight: 4 }} />
+                  {flaggedCount} đánh dấu
+                </Text>
+              )}
+            </Flex>
             <Progress
-              percent={Math.round((answeredCount / questions.length) * 100)}
+              percent={progressPct}
+              showInfo={false}
               size="small"
-              strokeColor="#2ed573"
-              railColor="rgba(255, 255, 255, 0.08)"
-              style={{ width: 140, margin: 0 }}
+              strokeColor="var(--brand-primary)"
+              railColor="var(--border-strong)"
+              style={{ margin: 0 }}
             />
           </Flex>
 
-          <Flex gap={8} wrap="wrap">
+          {/* Question Matrix Grid */}
+          <div className="exam-matrix-grid">
             {questions.map((q, idx) => {
-              const isCurrent = idx === currentIndex;
+              const isActive = idx === currentIndex;
               const isAnswered = isQuestionAnswered(q);
-
-              let btnBg = 'rgba(255, 255, 255, 0.04)';
-              let btnBorder = '1px solid rgba(255, 255, 255, 0.1)';
-              let btnColor = '#9fa8c7';
-
-              if (isAnswered) {
-                btnBg = 'rgba(46, 213, 115, 0.15)';
-                btnBorder = '1px solid rgba(46, 213, 115, 0.4)';
-                btnColor = '#2ed573';
-              }
-              if (isCurrent) {
-                btnBg = 'rgba(124, 106, 247, 0.35)';
-                btnBorder = '2px solid #7c6af7';
-                btnColor = '#ffffff';
-              }
+              const isFlagged = Boolean(flaggedIds[q.id]);
 
               return (
                 <button
                   key={q.id}
                   type="button"
+                  className={`exam-q-num-btn${isActive ? ' active' : isAnswered ? ' answered' : ''}${isFlagged ? ' flagged' : ''}`}
                   onClick={() => setCurrentIndex(idx)}
-                  style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 10,
-                    background: btnBg,
-                    border: btnBorder,
-                    color: btnColor,
-                    fontWeight: 700,
-                    fontSize: '0.88rem',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    transition: 'all 0.2s ease',
-                    boxShadow: isCurrent ? '0 0 12px rgba(124, 106, 247, 0.5)' : 'none',
-                  }}
+                  aria-label={`Câu ${idx + 1}`}
                 >
                   {idx + 1}
                 </button>
               );
             })}
+          </div>
+
+          {/* Primary Submit & Exit Actions */}
+          <Flex vertical gap={8} style={{ paddingTop: 4 }}>
+            <Popconfirm
+              title={unansweredCount > 0 ? `Còn ${unansweredCount} câu chưa làm!` : 'Xác nhận nộp bài?'}
+              description={
+                unansweredCount > 0
+                  ? 'Những câu chưa trả lời sẽ tính 0 điểm. Bạn vẫn muốn nộp bài ngay?'
+                  : 'Bài thi sẽ được gửi đến AI để chấm điểm và phân tích kết quả.'
+              }
+              okText="Nộp bài"
+              cancelText="Xem lại"
+              onConfirm={handleFinalSubmit}
+              okButtonProps={{ type: 'primary', danger: unansweredCount > 0 }}
+            >
+              <Button
+                type="primary"
+                size="large"
+                block
+                icon={<SendOutlined />}
+                style={{ fontWeight: 600 }}
+              >
+                Nộp bài
+              </Button>
+            </Popconfirm>
+
+            <Popconfirm
+              title="Thoát phòng thi?"
+              description="Tiến trình làm bài hiện tại sẽ bị hủy và không được lưu."
+              okText="Thoát"
+              cancelText="Làm tiếp"
+              okButtonProps={{ danger: true }}
+              onConfirm={handleConfirmExit}
+            >
+              <Button
+                danger
+                block
+                icon={<CloseOutlined />}
+              >
+                Thoát
+              </Button>
+            </Popconfirm>
           </Flex>
         </Flex>
-      </Card>
+      </aside>
 
-      {/* Main Question Card */}
-      <Card
-        style={{
-          borderRadius: 20,
-          background: 'rgba(22, 20, 42, 0.9)',
-          border: '1px solid rgba(255, 255, 255, 0.1)',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.35)',
-          marginBottom: 20,
-        }}
-        styles={{ body: { padding: '28px 32px' } }}
-      >
-        <Flex vertical gap={24}>
-          {/* Question Header */}
-          <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
-            <Space size={10}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 10,
-                  background: 'linear-gradient(135deg, #7c6af7 0%, #5b52e0 100%)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontWeight: 700,
-                  color: '#ffffff',
-                }}
-              >
-                {currentIndex + 1}
-              </div>
-              <Text strong style={{ color: '#ffffff', fontSize: '1.05rem' }}>
-                Câu hỏi {currentIndex + 1} / {questions.length}
+      {/* RIGHT ACTIVE PAPER SHEET */}
+      <section className="exam-surface-card" style={{ borderTop: '3px solid var(--quiz-accent)' }}>
+        <Flex vertical gap={22}>
+          {/* Paper Sheet Header */}
+          <Flex justify="space-between" align="center" wrap="wrap" gap={10}>
+            <Space size={10} wrap>
+              <Text strong className="exam-mono-num" style={{ color: 'var(--text-primary)', fontSize: '1.05rem' }}>
+                Câu {currentIndex + 1} / {questions.length}
               </Text>
-            </Space>
-
-            <Space size={8}>
-              <Tag color="cyan" style={{ borderRadius: 10, fontSize: '0.8rem', padding: '2px 8px' }}>
-                Từ mục tiêu: <strong>{currentQ.targetWord}</strong>
+              <Tag color={typeMeta.color} style={{ borderRadius: 'var(--radius-sm)', margin: 0, fontWeight: 600 }}>
+                {typeMeta.label}
               </Tag>
               {isQuestionAnswered(currentQ) && (
-                <Tag color="success" icon={<CheckCircleOutlined />} style={{ borderRadius: 10 }}>
+                <Tag color="success" icon={<CheckCircleOutlined />} style={{ borderRadius: 'var(--radius-sm)', margin: 0 }}>
                   Đã làm
                 </Tag>
               )}
             </Space>
+
+            <Button
+              size="small"
+              icon={<FlagOutlined />}
+              onClick={() => toggleFlag(currentQ.id)}
+              style={
+                isCurrentFlagged
+                  ? {
+                      background: 'var(--quiz-tint)',
+                      borderColor: 'var(--quiz-border)',
+                      color: 'var(--quiz-accent)',
+                      fontWeight: 600,
+                    }
+                  : undefined
+              }
+            >
+              {isCurrentFlagged ? 'Đã đánh dấu' : 'Đánh dấu'}
+            </Button>
           </Flex>
 
-          {/* DẠNG 1: FILL_BLANK */}
+          {/* TYPE 1: FILL_BLANK */}
           {currentQ.type === 'fill_blank' && (
             <Flex vertical gap={20}>
-              {/* Question prompt */}
-              <div
-                style={{
-                  padding: '20px 24px',
-                  borderRadius: 16,
-                  background: 'rgba(15, 17, 23, 0.75)',
-                  border: '1px solid rgba(124, 106, 247, 0.25)',
-                  fontSize: '1.15rem',
-                  lineHeight: 1.7,
-                  color: '#ffffff',
-                  letterSpacing: '0.01em',
-                }}
-              >
-                {currentQ.prompt.split('___').map((part, pIdx, arr) => (
-                  <span key={pIdx}>
-                    {part}
-                    {pIdx < arr.length - 1 && (
-                      <span
-                        style={{
-                          display: 'inline-block',
-                          minWidth: 90,
-                          padding: '0 10px',
-                          margin: '0 4px',
-                          borderBottom: '3px solid #7c6af7',
-                          color: userAnswers[currentQ.id] ? '#7c6af7' : '#9fa8c7',
-                          fontWeight: 700,
-                          textAlign: 'center',
-                        }}
-                      >
-                        {userAnswers[currentQ.id] || '_______'}
-                      </span>
-                    )}
-                  </span>
-                ))}
+              <div className="exam-inset-box" style={{ padding: '20px 22px' }}>
+                <div className="exam-reading-prompt">
+                  {renderBlankPrompt(currentQ.prompt, userAnswers[currentQ.id])}
+                </div>
               </div>
 
-              {/* 4 Options */}
-              <Flex vertical gap={12}>
-                <Text style={{ fontSize: '0.85rem', color: '#9fa8c7' }}>
-                  Chọn từ thích hợp nhất để hoàn thành câu:
+              <Flex vertical gap={10}>
+                <Text style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                  Chọn đáp án đúng nhất để điền vào chỗ trống:
                 </Text>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
+                <div className="exam-options-bento">
                   {(currentQ.options || []).map((opt, optIdx) => {
                     const isSelected = userAnswers[currentQ.id] === opt;
-                    const letter = String.fromCharCode(65 + optIdx); // A, B, C, D
+                    const letter = String.fromCharCode(65 + optIdx);
 
                     return (
-                      <div
+                      <button
                         key={opt}
+                        type="button"
                         onClick={() => handleSelectOption(opt)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 12,
-                          padding: '14px 18px',
-                          borderRadius: 14,
-                          background: isSelected ? 'rgba(124, 106, 247, 0.25)' : 'rgba(255, 255, 255, 0.04)',
-                          border: isSelected ? '2px solid #7c6af7' : '1px solid rgba(255, 255, 255, 0.08)',
-                          cursor: 'pointer',
-                          transition: 'all 0.2s ease',
-                          boxShadow: isSelected ? '0 4px 16px rgba(124, 106, 247, 0.3)' : 'none',
-                        }}
+                        className={`exam-option-tile${isSelected ? ' selected' : ''}`}
+                        style={{ width: '100%', textAlign: 'left', fontFamily: 'inherit' }}
                       >
-                        <div
-                          style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 8,
-                            background: isSelected ? '#7c6af7' : 'rgba(255, 255, 255, 0.08)',
-                            color: '#ffffff',
-                            fontWeight: 700,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '0.9rem',
-                          }}
+                        <span
+                          className="keycap"
+                          style={
+                            isSelected
+                              ? {
+                                  background: 'var(--brand-primary)',
+                                  borderColor: 'var(--brand-primary)',
+                                  color: '#FFFFFF',
+                                }
+                              : undefined
+                          }
                         >
                           {letter}
-                        </div>
-                        <Text strong style={{ fontSize: '1.02rem', color: isSelected ? '#ffffff' : '#e8eaf6' }}>
+                        </span>
+                        <Text strong style={{ fontSize: '0.96rem', color: 'var(--text-primary)' }}>
                           {opt}
                         </Text>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -513,240 +415,263 @@ export default function ExamRoom({
             </Flex>
           )}
 
-          {/* DẠNG 2: REORDER */}
-          {currentQ.type === 'reorder' && (
-            <Flex vertical gap={20}>
-              {/* Meaning prompt */}
-              <div
-                style={{
-                  padding: '16px 20px',
-                  borderRadius: 14,
-                  background: 'rgba(15, 17, 23, 0.75)',
-                  border: '1px solid rgba(46, 213, 115, 0.25)',
-                }}
-              >
-                <Text type="secondary" style={{ fontSize: '0.82rem', display: 'block', marginBottom: 4 }}>
-                  Nghĩa tiếng Việt của câu:
-                </Text>
-                <Text style={{ fontSize: '1.05rem', color: '#e8eaf6', fontWeight: 500 }}>
-                  {currentQ.viMeaning}
-                </Text>
+          {/* TYPE 2: TYPED_RECALL */}
+          {currentQ.type === 'typed_recall' && (
+            <Flex vertical gap={18}>
+              <div className="exam-inset-box" style={{ padding: '20px 22px' }}>
+                <div className="exam-reading-prompt">
+                  {renderBlankPrompt(currentQ.prompt, userAnswers[currentQ.id])}
+                </div>
+                {currentQ.viHint && (
+                  <Text type="secondary" style={{ fontSize: '0.86rem', display: 'block', marginTop: 10 }}>
+                    Gợi ý nghĩa: <strong style={{ color: 'var(--text-primary)' }}>{currentQ.viHint}</strong>
+                  </Text>
+                )}
               </div>
 
-              {/* Selected Tokens (Answer Area) */}
-              <Flex vertical gap={8}>
-                <Flex justify="space-between" align="center">
-                  <Text style={{ fontSize: '0.85rem', color: '#9fa8c7' }}>
-                    Câu trả lời của bạn (Nhấn vào thẻ từ để bỏ ra):
-                  </Text>
-                  <Space size={8}>
-                    <Button
-                      size="small"
-                      icon={<DeleteOutlined />}
-                      onClick={handleRemoveLastToken}
-                      disabled={!(reorderState[currentQ.id]?.selectedTokens?.length > 0)}
-                      style={{ borderRadius: 8 }}
-                    >
-                      Xóa từ cuối
-                    </Button>
-                    <Button
-                      size="small"
-                      icon={<UndoOutlined />}
-                      onClick={handleResetReorder}
-                      disabled={!(reorderState[currentQ.id]?.selectedTokens?.length > 0)}
-                      style={{ borderRadius: 8 }}
-                    >
-                      Làm lại
-                    </Button>
-                  </Space>
-                </Flex>
+              <Input
+                size="large"
+                value={userAnswers[currentQ.id] || ''}
+                onChange={handleTextChange}
+                placeholder="Gõ từ tiếng Anh phù hợp vào chỗ trống..."
+                autoComplete="off"
+                style={{
+                  borderRadius: 'var(--radius-md)',
+                  fontSize: '1rem',
+                  padding: '10px 14px',
+                }}
+              />
 
-                <div
-                  style={{
-                    minHeight: 70,
-                    padding: '14px 16px',
-                    borderRadius: 14,
-                    background: 'rgba(15, 17, 23, 0.85)',
-                    border: '2px dashed rgba(124, 106, 247, 0.4)',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: 8,
-                    alignItems: 'center',
-                  }}
-                >
-                  {(!reorderState[currentQ.id]?.selectedTokens || reorderState[currentQ.id]?.selectedTokens.length === 0) ? (
-                    <Text type="secondary" style={{ fontStyle: 'italic', fontSize: '0.9rem' }}>
-                      Nhấn vào các thẻ từ bên dưới theo đúng thứ tự để tạo thành câu hoàn chỉnh...
-                    </Text>
-                  ) : (
-                    reorderState[currentQ.id]?.selectedTokens.map((tok) => (
-                      <span
-                        key={tok.id}
-                        onClick={() => handleRemoveSelectedToken(tok)}
+              <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
+                <Space size={8} wrap>
+                  {currentHintLevel === 0 && (
+                    <>
+                      <Button
+                        size="small"
+                        icon={<BulbOutlined />}
+                        onClick={() => setQuestionHintLevel(currentQ.id, 1)}
+                      >
+                        Gợi ý chữ cái
+                      </Button>
+                      <Button
+                        size="small"
+                        icon={<EyeOutlined />}
+                        onClick={() => setQuestionHintLevel(currentQ.id, 2)}
+                      >
+                        Hiện đáp án
+                      </Button>
+                    </>
+                  )}
+                  {currentHintLevel === 1 && (
+                    <>
+                      <Tag
+                        className="exam-mono-num"
                         style={{
-                          display: 'inline-block',
-                          padding: '6px 14px',
-                          borderRadius: 10,
-                          background: tok.text.toLowerCase().includes(currentQ.targetWord.toLowerCase())
-                            ? 'linear-gradient(135deg, #7c6af7 0%, #5b52e0 100%)'
-                            : 'rgba(124, 106, 247, 0.25)',
-                          border: '1px solid rgba(124, 106, 247, 0.5)',
-                          color: '#ffffff',
-                          fontWeight: 600,
-                          fontSize: '0.95rem',
-                          cursor: 'pointer',
-                          boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
-                          userSelect: 'none',
+                          margin: 0,
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--quiz-tint)',
+                          borderColor: 'var(--quiz-border)',
+                          color: 'var(--quiz-accent)',
+                          fontWeight: 700,
+                          letterSpacing: '0.04em',
                         }}
                       >
-                        {tok.text} ✕
-                      </span>
-                    ))
+                        {buildProgressiveWordHint(currentQ.targetWord)}
+                      </Tag>
+                      <Button
+                        size="small"
+                        icon={<EyeOutlined />}
+                        onClick={() => setQuestionHintLevel(currentQ.id, 2)}
+                      >
+                        Hiện đáp án
+                      </Button>
+                    </>
                   )}
-                </div>
-              </Flex>
-
-              {/* Pool of Available Tokens */}
-              <Flex vertical gap={8}>
-                <Text style={{ fontSize: '0.85rem', color: '#9fa8c7' }}>
-                  Kho thẻ từ khả dụng (Nhấn để đưa vào câu):
-                </Text>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: 8,
-                    padding: '14px',
-                    borderRadius: 14,
-                    background: 'rgba(255, 255, 255, 0.03)',
-                    border: '1px solid rgba(255, 255, 255, 0.06)',
-                  }}
-                >
-                  {(reorderState[currentQ.id]?.poolTokens || []).map((tok) => (
-                    <span
-                      key={tok.id}
-                      onClick={() => handleSelectPoolToken(tok)}
-                      style={{
-                        display: 'inline-block',
-                        padding: '6px 14px',
-                        borderRadius: 10,
-                        background: 'rgba(255, 255, 255, 0.08)',
-                        border: '1px solid rgba(255, 255, 255, 0.15)',
-                        color: '#e8eaf6',
-                        fontWeight: 500,
-                        fontSize: '0.95rem',
-                        cursor: 'pointer',
-                        userSelect: 'none',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
-                      {tok.text}
-                    </span>
-                  ))}
-                </div>
+                  {currentHintLevel >= 2 && (
+                    <Space size={6}>
+                      <Text type="secondary" style={{ fontSize: '0.82rem' }}>
+                        Đáp án:
+                      </Text>
+                      <Tag
+                        style={{
+                          margin: 0,
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--brand-tint)',
+                          borderColor: 'var(--brand-border)',
+                          color: 'var(--brand-accent)',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {currentQ.targetWord}
+                      </Tag>
+                    </Space>
+                  )}
+                </Space>
               </Flex>
             </Flex>
           )}
 
-          {/* DẠNG 3: TRANSLATE */}
+          {/* TYPE 3: TRANSLATE */}
           {currentQ.type === 'translate' && (
-            <Flex vertical gap={20}>
-              {/* Vietnamese Prompt */}
-              <div
-                style={{
-                  padding: '20px 24px',
-                  borderRadius: 16,
-                  background: 'rgba(15, 17, 23, 0.75)',
-                  border: '1px solid rgba(124, 106, 247, 0.3)',
-                }}
-              >
-                <Text type="secondary" style={{ fontSize: '0.82rem', display: 'block', marginBottom: 4 }}>
-                  Câu tiếng Việt cần dịch sang tiếng Anh học thuật:
+            <Flex vertical gap={18}>
+              <div className="exam-inset-box" style={{ padding: '20px 22px' }}>
+                <Text type="secondary" style={{ fontSize: '0.8rem', display: 'block', marginBottom: 6 }}>
+                  Xử lý tình huống công việc (1–2 câu ngắn, tự nhiên):
                 </Text>
-                <Text style={{ fontSize: '1.15rem', color: '#ffffff', fontWeight: 600, lineHeight: 1.6 }}>
+                <div className="exam-reading-prompt" style={{ fontWeight: 500 }}>
                   {currentQ.viPrompt}
-                </Text>
+                </div>
               </div>
 
-              {/* Requirement Hint Badge */}
               <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
-                <Space size={8}>
-                  <BulbOutlined style={{ color: '#f5a623' }} />
-                  <Text style={{ fontSize: '0.88rem', color: '#e8eaf6' }}>
-                    Từ vựng bắt buộc phải dùng:{' '}
-                    <strong style={{ color: '#2ed573', fontSize: '0.95rem' }}>
-                      {currentQ.targetWord}
-                    </strong>
-                  </Text>
-                </Space>
+                {activeRecallHideTarget && currentHintLevel === 0 && (
+                  <>
+                    <Space size={8}>
+                      <BulbOutlined style={{ color: 'var(--quiz-accent)' }} />
+                      <Text type="secondary" style={{ fontSize: '0.84rem' }}>
+                        Từ mục tiêu đang được ẩn để luyện nhớ chủ động
+                      </Text>
+                    </Space>
+                    <Space size={8} wrap>
+                      <Button
+                        size="small"
+                        icon={<BulbOutlined />}
+                        onClick={() => setQuestionHintLevel(currentQ.id, 1)}
+                      >
+                        Gợi ý chữ cái đầu
+                      </Button>
+                      <Button
+                        size="small"
+                        icon={<EyeOutlined />}
+                        onClick={() => setQuestionHintLevel(currentQ.id, 2)}
+                      >
+                        Hiện từ mục tiêu
+                      </Button>
+                    </Space>
+                  </>
+                )}
 
-                {/* Target word status indicator */}
-                {userAnswers[currentQ.id]?.toLowerCase().includes(currentQ.targetWord.toLowerCase()) ? (
-                  <Tag color="success" icon={<CheckCircleOutlined />}>
-                    Đã xuất hiện từ &quot;{currentQ.targetWord}&quot;
-                  </Tag>
-                ) : (
-                  <Tag color="warning">
-                    Chưa xuất hiện từ &quot;{currentQ.targetWord}&quot;
-                  </Tag>
+                {activeRecallHideTarget && currentHintLevel === 1 && (
+                  <>
+                    <Space size={8}>
+                      <BulbOutlined style={{ color: 'var(--quiz-accent)' }} />
+                      <Text style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                        Gợi ý từ mục tiêu:
+                      </Text>
+                      <Tag
+                        className="exam-mono-num"
+                        style={{
+                          margin: 0,
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--quiz-tint)',
+                          borderColor: 'var(--quiz-border)',
+                          color: 'var(--quiz-accent)',
+                          fontWeight: 700,
+                          letterSpacing: '0.04em',
+                        }}
+                      >
+                        {buildProgressiveWordHint(currentQ.targetWord)}
+                      </Tag>
+                    </Space>
+                    <Button
+                      size="small"
+                      icon={<EyeOutlined />}
+                      onClick={() => setQuestionHintLevel(currentQ.id, 2)}
+                    >
+                      Hiện đủ từ
+                    </Button>
+                  </>
+                )}
+
+                {(!activeRecallHideTarget || currentHintLevel >= 2) && (
+                  <>
+                    <Space size={8}>
+                      <BulbOutlined style={{ color: 'var(--quiz-accent)' }} />
+                      <Text style={{ fontSize: '0.86rem', color: 'var(--text-primary)' }}>
+                        Từ mục tiêu:{' '}
+                        <Tag
+                          style={{
+                            margin: 0,
+                            borderRadius: 'var(--radius-sm)',
+                            background: 'var(--brand-tint)',
+                            borderColor: 'var(--brand-border)',
+                            color: 'var(--brand-accent)',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {currentQ.targetWord}
+                        </Tag>
+                      </Text>
+                    </Space>
+
+                    {hasUsedTargetWord(userAnswers[currentQ.id], currentQ.targetWord) ? (
+                      <Tag color="success" icon={<CheckCircleOutlined />} style={{ margin: 0 }}>
+                        Đã dùng &quot;{currentQ.targetWord}&quot;
+                      </Tag>
+                    ) : (
+                      <Tag color="warning" style={{ margin: 0 }}>
+                        Cần dùng &quot;{currentQ.targetWord}&quot;
+                      </Tag>
+                    )}
+                  </>
                 )}
               </Flex>
 
-              {/* Textarea */}
               <TextArea
                 rows={4}
                 value={userAnswers[currentQ.id] || ''}
-                onChange={handleTranslateChange}
-                placeholder={`Nhập bản dịch tiếng Anh của bạn tại đây (đảm bảo sử dụng từ "${currentQ.targetWord}")...`}
+                onChange={handleTextChange}
+                placeholder={
+                  shouldHideTarget
+                    ? 'Viết 1–2 câu tiếng Anh ngắn gọn phản hồi tình huống công việc...'
+                    : `Viết 1–2 câu tiếng Anh ngắn gọn có chứa "${currentQ.targetWord}"...`
+                }
                 style={{
-                  borderRadius: 14,
+                  borderRadius: 'var(--radius-md)',
                   fontSize: '1rem',
                   lineHeight: 1.6,
-                  padding: '14px 16px',
-                  background: 'rgba(15, 17, 23, 0.85)',
-                  borderColor: 'rgba(255, 255, 255, 0.15)',
-                  color: '#ffffff',
+                  padding: '12px 14px',
                 }}
               />
             </Flex>
           )}
 
-          {/* Bottom Navigation & Submit */}
-          <Flex justify="space-between" align="center" style={{ marginTop: 12 }} wrap="wrap" gap={12}>
+          {/* Bottom Prev / Next Navigation Row */}
+          <Flex
+            justify="space-between"
+            align="center"
+            wrap="wrap"
+            gap={12}
+            style={{
+              paddingTop: 14,
+              borderTop: '1px solid var(--border-subtle)',
+            }}
+          >
             <Button
               icon={<LeftOutlined />}
               onClick={() => setCurrentIndex((idx) => Math.max(0, idx - 1))}
               disabled={currentIndex === 0}
-              style={{ borderRadius: 10 }}
             >
               Câu trước
             </Button>
 
-            <Space size={10}>
-              {currentIndex < questions.length - 1 ? (
-                <Button
-                  type="primary"
-                  icon={<RightOutlined />}
-                  onClick={() => setCurrentIndex((idx) => Math.min(questions.length - 1, idx + 1))}
-                  style={{
-                    borderRadius: 10,
-                    background: '#7c6af7',
-                    fontWeight: 600,
-                  }}
-                >
-                  Câu tiếp theo
-                </Button>
-              ) : null}
-
-              {/* Submit Button */}
+            {currentIndex < questions.length - 1 ? (
+              <Button
+                type="primary"
+                onClick={() => setCurrentIndex((idx) => Math.min(questions.length - 1, idx + 1))}
+                style={{ fontWeight: 600 }}
+              >
+                Câu tiếp theo <RightOutlined />
+              </Button>
+            ) : (
               <Popconfirm
-                title={unansweredCount > 0 ? `Bạn còn ${unansweredCount} câu chưa hoàn thành!` : 'Xác nhận nộp bài thi?'}
+                title={unansweredCount > 0 ? `Còn ${unansweredCount} câu chưa làm!` : 'Xác nhận nộp bài?'}
                 description={
                   unansweredCount > 0
-                    ? `Bạn có chắc chắn muốn nộp bài thi ngay không? Những câu chưa làm sẽ bị tính 0 điểm.`
+                    ? 'Những câu chưa trả lời sẽ tính 0 điểm. Bạn vẫn muốn nộp bài ngay?'
                     : 'Bài thi sẽ được gửi đến AI để chấm điểm và phân tích kết quả.'
                 }
-                okText="Nộp bài ngay"
+                okText="Nộp bài"
                 cancelText="Xem lại"
                 onConfirm={handleFinalSubmit}
                 okButtonProps={{ type: 'primary', danger: unansweredCount > 0 }}
@@ -754,21 +679,15 @@ export default function ExamRoom({
                 <Button
                   type="primary"
                   icon={<SendOutlined />}
-                  style={{
-                    borderRadius: 10,
-                    fontWeight: 700,
-                    background: 'linear-gradient(135deg, #2ed573 0%, #10ac84 100%)',
-                    border: 'none',
-                    boxShadow: '0 4px 16px rgba(46, 213, 115, 0.4)',
-                  }}
+                  style={{ fontWeight: 600 }}
                 >
-                  Nộp bài thi ({answeredCount}/{questions.length})
+                  Hoàn tất &amp; Nộp bài
                 </Button>
               </Popconfirm>
-            </Space>
+            )}
           </Flex>
         </Flex>
-      </Card>
+      </section>
     </div>
   );
 }
