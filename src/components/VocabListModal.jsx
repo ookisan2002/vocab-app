@@ -19,10 +19,26 @@ import {
   EditOutlined,
   DeleteOutlined,
   FilterOutlined,
+  UnorderedListOutlined,
+  ClockCircleOutlined,
+  CheckCircleOutlined,
+  SafetyCertificateOutlined,
+  ThunderboltOutlined,
+  SoundOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store/useStore';
-import { formatTimeRemaining, formatTimeAgo } from '../utils/srs';
+import { formatTimeRemaining, formatTimeAgo, speakText } from '../utils/srs';
+import { isRepeatedlyMissed } from '../utils/weakWords';
 import EditWordModal from './EditWordModal';
+
+const STATUS_FILTER_OPTIONS = [
+  { value: 'all', label: 'Tất cả trạng thái' },
+  { value: 'unseen', label: 'Chưa xem' },
+  { value: 'learning', label: 'Chờ hỏi' },
+  { value: 'tested', label: 'Đã kiểm tra' },
+  { value: 'mastered', label: 'Đã thuộc' },
+  { value: 'due', label: 'Cần ôn ngay' },
+];
 
 export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
   const getAllWords = useStore(s => s.getAllWords);
@@ -35,6 +51,7 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
 
   const [search, setSearch] = useState('');
   const [selectedTopic, setSelectedTopic] = useState(globalTopicFilter || 'all');
+  const [selectedStatus, setSelectedStatus] = useState('all');
   const [now, setNow] = useState(() => Date.now());
   const [localEditingWord, setLocalEditingWord] = useState(null);
 
@@ -61,10 +78,24 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
       const searchOk =
         !q ||
         w.word.toLowerCase().includes(q) ||
-        (w.vi && w.vi.toLowerCase().includes(q));
-      return topicOk && searchOk;
+        (w.vi && w.vi.toLowerCase().includes(q)) ||
+        (w.en && w.en.toLowerCase().includes(q));
+
+      if (!topicOk || !searchOk) return false;
+
+      if (selectedStatus === 'all') return true;
+      const ws = progress[w.id];
+      const status = ws?.status || 'unseen';
+      if (selectedStatus === 'due') {
+        return (
+          (status === 'mastered' || status === 'tested') &&
+          Boolean(ws?.nextReviewAt) &&
+          ws.nextReviewAt <= now
+        );
+      }
+      return status === selectedStatus;
     });
-  }, [allWords, selectedTopic, search]);
+  }, [allWords, selectedTopic, selectedStatus, search, progress, now]);
 
   const hasModifications =
     (Array.isArray(deletedWordIds) && deletedWordIds.length > 0) ||
@@ -87,14 +118,32 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
         return (
           <Space orientation="vertical" size={4} style={{ width: '100%' }}>
             <Flex align="center" gap={8} wrap="wrap">
-              <Typography.Text strong style={{ fontSize: '1rem', color: '#e2e8f0' }}>
+              <span
+                className="study-headword"
+                style={{ fontSize: '1.125rem' }}
+              >
                 {record.word}
-              </Typography.Text>
-              {record.topic && <Tag color="blue">{record.topic}</Tag>}
-              {isEdited && <Tag color="gold">Đã sửa</Tag>}
+              </span>
+              {record.phonetic && (
+                <span className="ipa-text" style={{ fontSize: '0.8125rem' }}>
+                  {record.phonetic}
+                </span>
+              )}
+              <Tooltip title="Nghe phát âm">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<SoundOutlined />}
+                  onClick={() => speakText(record.word)}
+                  aria-label={`Phát âm ${record.word}`}
+                  style={{ color: 'var(--brand-accent)' }}
+                />
+              </Tooltip>
+              {record.topic && <Tag color="blue" style={{ margin: 0 }}>{record.topic}</Tag>}
+              {isEdited && <Tag color="gold" style={{ margin: 0 }}>Đã sửa</Tag>}
             </Flex>
 
-            <Typography.Text style={{ color: '#94a3b8', fontSize: '0.9rem' }}>
+            <Typography.Text style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
               {record.vi}
             </Typography.Text>
 
@@ -108,17 +157,20 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
               <div
                 style={{
                   marginTop: 4,
-                  padding: '6px 10px',
-                  background: 'rgba(255, 255, 255, 0.04)',
-                  borderRadius: 6,
-                  borderLeft: '3px solid #7c6af7',
+                  padding: '8px 10px',
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-sm)',
+                  borderLeft: '3px solid var(--brand-accent)',
                   fontSize: '0.84rem',
                 }}
               >
-                <div>💬 "{record.example}"</div>
+                <div style={{ fontStyle: 'italic', color: 'var(--text-primary)' }}>
+                  &ldquo;{record.example}&rdquo;
+                </div>
                 {record.exampleVi && (
-                  <div style={{ color: '#94a3b8', fontSize: '0.78rem', marginTop: 2 }}>
-                    ↳ {record.exampleVi}
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem', marginTop: 2 }}>
+                    {record.exampleVi}
                   </div>
                 )}
               </div>
@@ -130,36 +182,75 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
     {
       title: 'Tiến độ SRS',
       key: 'srsStatus',
-      width: 210,
+      width: 220,
+      sorter: (a, b) => {
+        const wsA = progress[a.id];
+        const wsB = progress[b.id];
+        const countDiff = (wsA?.reviewCount || 0) - (wsB?.reviewCount || 0);
+        if (countDiff !== 0) return countDiff;
+        return (wsA?.lastReviewedAt || 0) - (wsB?.lastReviewedAt || 0);
+      },
+      sortDirections: ['ascend', 'descend'],
       render: (_, record) => {
         const ws = progress[record.id];
         const timeAgo = ws?.lastReviewedAt ? formatTimeAgo(ws.lastReviewedAt) : null;
         const timeUntilReview = ws?.nextReviewAt ? ws.nextReviewAt - now : null;
+        const reviewCount = ws?.reviewCount || 0;
+        const cycleChecks = ws?.cycleChecks || 0;
 
-        let statusTag = <Tag color="default">Chưa xem</Tag>;
+        let statusTag = <Tag color="default" style={{ margin: 0 }}>Chưa xem</Tag>;
         if (ws?.status === 'learning') {
-          statusTag = <Tag color="processing">⏳ Chờ hỏi ({ws.correctStreak || 0}/2)</Tag>;
+          statusTag = (
+            <Tag color="processing" icon={<ClockCircleOutlined />} style={{ margin: 0 }}>
+              Chờ hỏi ({ws.correctStreak || 0}/2)
+            </Tag>
+          );
         } else if (ws?.status === 'mastered') {
-          statusTag = <Tag color="success">✅ Đã thuộc (Bậc {ws.srsStage || 1})</Tag>;
+          statusTag = (
+            <Tag color="success" icon={<CheckCircleOutlined />} style={{ margin: 0 }}>
+              Đã thuộc (Bậc {ws.srsStage || 1})
+            </Tag>
+          );
+        } else if (ws?.status === 'tested') {
+          statusTag = (
+            <Tag color="cyan" icon={<SafetyCertificateOutlined />} style={{ margin: 0 }}>
+              Đã kiểm tra (Bậc {ws.srsStage || 1})
+            </Tag>
+          );
         }
 
         return (
-          <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+          <Space orientation="vertical" size={6} style={{ width: '100%' }}>
             <div>{statusTag}</div>
+            <Flex gap={6} wrap="wrap" align="center">
+              <Tooltip title="Tăng +1 mỗi khi hoàn thành 2 lần kiểm tra đúng. Từ có bộ đếm thấp sẽ được ưu tiên kiểm tra trước.">
+                <Tag color="geekblue" style={{ margin: 0, fontSize: '0.75rem' }}>
+                  Bộ đếm:{' '}
+                  <span className="exam-mono-num">
+                    {reviewCount}{cycleChecks > 0 ? ` (${cycleChecks}/2)` : ''}
+                  </span>
+                </Tag>
+              </Tooltip>
+              {isRepeatedlyMissed(ws) && (
+                <Tag color="warning" style={{ margin: 0, fontSize: '0.75rem' }}>
+                  Hay quên ({ws.wrongCount})
+                </Tag>
+              )}
+            </Flex>
             {timeAgo && (
               <Typography.Text type="secondary" style={{ fontSize: '0.78rem', display: 'block' }}>
                 Đã học: {timeAgo}
               </Typography.Text>
             )}
-            {timeUntilReview !== null && ws?.status === 'mastered' && (
+            {timeUntilReview !== null && (ws?.status === 'mastered' || ws?.status === 'tested') && (
               <div>
                 {timeUntilReview > 0 ? (
                   <Tag color="purple" style={{ margin: 0, fontSize: '0.75rem' }}>
-                    Ôn lại sau {formatTimeRemaining(timeUntilReview)}
+                    Ôn lại sau <span className="exam-mono-num">{formatTimeRemaining(timeUntilReview)}</span>
                   </Tag>
                 ) : (
-                  <Tag color="error" style={{ margin: 0, fontSize: '0.75rem' }}>
-                    ⚡ Cần ôn ngay!
+                  <Tag color="error" icon={<ThunderboltOutlined />} style={{ margin: 0, fontSize: '0.75rem' }}>
+                    Cần ôn ngay!
                   </Tag>
                 )}
               </div>
@@ -171,7 +262,7 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
     {
       title: 'Thao tác',
       key: 'actions',
-      width: 170,
+      width: 176,
       align: 'right',
       render: (_, record) => (
         <Space size={6} wrap>
@@ -206,7 +297,7 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
             okButtonProps={{ danger: true }}
           >
             <Tooltip title="Xóa từ khỏi danh sách">
-              <Button size="small" danger icon={<DeleteOutlined />} />
+              <Button size="small" danger icon={<DeleteOutlined />} aria-label={`Xóa ${record.word}`} />
             </Tooltip>
           </Popconfirm>
         </Space>
@@ -220,22 +311,24 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
         open={true}
         onCancel={onClose}
         footer={null}
-        width={960}
-        style={{ top: 24 }}
+        width={980}
+        style={{ top: 24, maxWidth: 'calc(100vw - 24px)' }}
         styles={{
           body: {
-            padding: '16px 24px',
+            padding: '16px 24px 20px',
             maxHeight: 'calc(88vh - 80px)',
             overflowY: 'auto',
           },
         }}
         title={
-          <Flex align="center" justify="space-between" style={{ paddingRight: 24, width: '100%' }}>
-            <Space align="center" size={8}>
-              <Typography.Title level={4} style={{ margin: 0 }}>
-                📋 Danh sách từ vựng ({filteredWords.length})
-              </Typography.Title>
-            </Space>
+          <Flex align="center" justify="space-between" style={{ paddingRight: 28, width: '100%' }}>
+            <Flex align="center" gap={8}>
+              <UnorderedListOutlined style={{ color: 'var(--brand-accent)' }} />
+              <span>Danh sách từ vựng</span>
+              <Tag color="cyan" style={{ margin: 0 }}>
+                <span className="exam-mono-num">{filteredWords.length}</span>
+              </Tag>
+            </Flex>
             {hasModifications && (
               <Popconfirm
                 title="Khôi phục từ gốc?"
@@ -243,6 +336,7 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
                 onConfirm={restoreAllDefaults}
                 okText="Khôi phục"
                 cancelText="Hủy"
+                okButtonProps={{ danger: true }}
               >
                 <Button size="small" icon={<ReloadOutlined />} danger>
                   Khôi phục từ gốc
@@ -254,25 +348,34 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
       >
         <Space orientation="vertical" size={14} style={{ width: '100%' }}>
           {/* Filter Bar */}
-          <Flex gap={12} wrap="wrap">
+          <Flex gap={10} wrap="wrap">
             <Input.Search
-              placeholder="Tìm theo từ tiếng Anh hoặc nghĩa tiếng Việt..."
+              placeholder="Tìm theo từ tiếng Anh, nghĩa Việt hoặc định nghĩa..."
               allowClear
               value={search}
               onChange={e => setSearch(e.target.value)}
               style={{ flex: 1, minWidth: 220 }}
-              prefix={<SearchOutlined style={{ color: 'rgba(255,255,255,0.45)' }} />}
+              prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
             />
             <Select
               value={selectedTopic}
               onChange={val => setSelectedTopic(val)}
               options={topicOptions}
-              style={{ width: 220 }}
+              style={{ width: 200 }}
               suffixIcon={<FilterOutlined />}
               showSearch
               filterOption={(input, option) =>
                 (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
               }
+              aria-label="Lọc theo chủ đề"
+            />
+            <Select
+              value={selectedStatus}
+              onChange={val => setSelectedStatus(val)}
+              options={STATUS_FILTER_OPTIONS}
+              style={{ width: 175 }}
+              suffixIcon={<FilterOutlined />}
+              aria-label="Lọc theo trạng thái SRS"
             />
           </Flex>
 

@@ -43,11 +43,14 @@ natural language processing — xử lý ngôn ngữ tự nhiên | the ability o
   * 2 chế độ hiển thị: Hiện sẵn nghĩa ngay hoặc Chế độ lật thẻ (Flip Card - bấm hoặc nhấn Space để lật xem nghĩa).
   * 2 nút hành động:
     + "Đã hiểu nghĩa • Tiếp tục" (hoặc phím Enter): Đưa từ vào danh sách "Chờ hỏi" (streak 0/2).
-    + "Đã thuộc từ này": Chuyển từ thẳng sang "Đã thuộc" và kích hoạt chu kỳ hẹn giờ SRS.
+    + "Đã thuộc từ này": Chuyển từ thẳng sang "Đã thuộc" và kích hoạt chu kỳ hẹn giờ SRS (giữ nguyên bộ đếm kiểm tra reviewCount, không tự ý cộng).
 - Thẻ Kiểm Tra Xen Kẽ (Quiz Card - Màu cam vàng):
   * Trắc nghiệm 4 lựa chọn ngẫu nhiên.
   * Kiểm tra 2 chiều: Lần 1 (Streak 0/2: Hỏi từ tiếng Anh -> Chọn nghĩa tiếng Việt), Lần 2 (Streak 1/2: Hỏi nghĩa tiếng Việt -> Chọn từ tiếng Anh).
   * Quy tắc Streak: Trả lời đúng 2 lần liên tiếp (2/2) sẽ trở thành "Đã thuộc" (Mastered). Nếu trả lời sai, streak lập tức bị reset về 0/2 và đưa về ôn lại.
+  * Cơ chế Bộ đếm (reviewCount) & Ưu tiên kiểm tra từ có bộ đếm thấp:
+    + Mỗi từ có bộ đếm \`reviewCount\` (mặc định 0) và \`cycleChecks\` (0 hoặc 1). Khi trả lời đúng đủ 2 lần kiểm tra (\`cycleChecks\` đạt 2), \`reviewCount\` tăng +1 và \`cycleChecks\` quay về 0. Nếu trả lời sai, \`cycleChecks\` đặt lại về 0 (không cộng sai bộ đếm).
+    + Thay vì chọn ngẫu nhiên, hệ thống luôn ưu tiên chọn các từ "Chờ hỏi" có \`reviewCount\` thấp nhất, tránh lặp lại ngay từ vừa kiểm tra trước đó (nếu còn từ khác) và ưu tiên từ chờ lâu nhất (\`lastReviewedAt\` nhỏ nhất).
   * Có nút "Tiếp tục câu tiếp theo ➔" (hoặc nhấn Space/Enter) sau khi trả lời, giúp người học đọc kỹ giải thích, không bị nhảy câu đột ngột.
 - Cơ chế Tự động Lặp lại ngắt quãng (Spaced Repetition System - SRS):
   * Hệ thống quét ngầm mỗi 3 giây (Background Interval 3s).
@@ -62,10 +65,9 @@ natural language processing — xử lý ngôn ngữ tự nhiên | the ability o
   * Tự động đồng bộ tiến độ học và từ vựng người dùng tự thêm lên Firestore thời gian thực (đèn xanh báo "Đã đồng bộ Cloud").
   * Hộp thoại xác nhận an toàn trước khi Đăng xuất (tránh mất mát dữ liệu).
   * Tính năng "Đặt lại tiến độ": Đưa toàn bộ điểm số về 0 để học lại từ đầu nhưng BẢO LƯU 100% các từ vựng người dùng tự thêm vào.
-  * Cửa sổ Danh sách từ (Vocab List): Cho phép lọc theo trạng thái, tìm kiếm, xem thời gian đếm ngược ôn tập SRS, và nút "Học ngay" / "Hỏi ngay" để ghim từ vào lượt hiển thị kế tiếp.
+  * Cửa sổ Danh sách từ (Vocab List): Cho phép lọc theo chủ đề, tìm kiếm, xem Bộ đếm kiểm tra (reviewCount), sắp xếp cột Tiến độ SRS theo thứ tự ưu tiên bộ đếm, xem thời gian đếm ngược ôn tập SRS, và nút "Học ngay" để ghim từ vào lượt hiển thị kế tiếp.
 - Phím Tắt Học Siêu Tốc (Shortcuts):
   * [Space]: Lật thẻ ghi nhớ (ở chế độ Flip Card) hoặc Chuyển sang câu hỏi tiếp theo sau khi trả lời quiz.
   * [Enter]: Tiếp tục chuyển sang thẻ tiếp theo.
   * [1], [2], [3], [4]: Chọn nhanh 4 đáp án trắc nghiệm trên Quiz Card.
-  * Hỗ trợ cử chỉ vuốt trái (Swipe Left) trên màn hình điện thoại cảm ứng.
 `;

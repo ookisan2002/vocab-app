@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  Modal,
-  FloatButton,
+  App as AntApp,
+  Drawer,
   Button,
   Input,
   Select,
@@ -16,12 +16,11 @@ import {
   Flex,
   Alert,
   Spin,
-  message as antMessage,
+  message as staticMessage,
 } from 'antd';
 import {
   RobotOutlined,
   SendOutlined,
-  SettingOutlined,
   DeleteOutlined,
   CopyOutlined,
   CheckOutlined,
@@ -33,6 +32,16 @@ import {
   MessageOutlined,
   MenuUnfoldOutlined,
   MenuFoldOutlined,
+  LockOutlined,
+  BulbOutlined,
+  UnorderedListOutlined,
+  QuestionCircleOutlined,
+  EditOutlined,
+  AimOutlined,
+  UpOutlined,
+  DownOutlined,
+  CloseOutlined,
+  ExportOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store/useStore';
 import {
@@ -80,7 +89,7 @@ function formatInline(str) {
 /**
  * Component to render a code block with copy button
  */
-function CodeBlock({ code, language }) {
+function CodeBlock({ code, language, onCopied }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -98,7 +107,7 @@ function CodeBlock({ code, language }) {
         document.body.removeChild(textArea);
       }
       setCopied(true);
-      antMessage.success('Đã sao chép khối mã!');
+      onCopied?.('Đã sao chép khối mã!');
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {
       console.error('Failed to copy text:', err);
@@ -110,10 +119,6 @@ function CodeBlock({ code, language }) {
       className="ai-code-block"
       style={{
         margin: '10px 0',
-        borderRadius: 8,
-        overflow: 'hidden',
-        background: '#0d0d17',
-        border: '1px solid rgba(255, 255, 255, 0.12)',
         maxWidth: '100%',
         boxSizing: 'border-box',
       }}
@@ -123,21 +128,18 @@ function CodeBlock({ code, language }) {
         justify="space-between"
         align="center"
         style={{
-          background: 'rgba(255, 255, 255, 0.05)',
-          padding: '4px 12px',
-          borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
           userSelect: 'none',
           WebkitUserSelect: 'none',
         }}
       >
-        <Typography.Text type="secondary" style={{ fontSize: 12, fontFamily: 'monospace' }}>
+        <span className="ai-code-lang">
           {language || 'text'}
-        </Typography.Text>
+        </span>
         <Button
           className="ai-copy-btn"
           type="text"
           size="small"
-          icon={copied ? <CheckOutlined style={{ color: '#52c41a' }} /> : <CopyOutlined />}
+          icon={copied ? <CheckOutlined style={{ color: 'var(--success)' }} /> : <CopyOutlined />}
           onClick={handleCopy}
           style={{ fontSize: 12 }}
         >
@@ -145,13 +147,9 @@ function CodeBlock({ code, language }) {
         </Button>
       </Flex>
       <pre
+        className="ai-code-content"
         style={{
           margin: 0,
-          padding: 12,
-          overflowX: 'auto',
-          fontSize: 13,
-          color: '#e2e8f0',
-          fontFamily: 'monospace',
           whiteSpace: 'pre-wrap',
           wordBreak: 'break-word',
           overflowWrap: 'break-word',
@@ -184,27 +182,27 @@ function renderTextLines(text, keyPrefix = '') {
   return lines.map((line, idx) => {
     const trimmed = line.trim();
     if (!trimmed) {
-      return <div key={`${keyPrefix}-blank-${idx}`} style={{ height: 8 }} />;
+      return <div key={`${keyPrefix}-blank-${idx}`} className="ai-blank-line" />;
     }
     if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
       return (
-        <div key={`${keyPrefix}-bullet-${idx}`} style={{ display: 'flex', gap: 6, margin: '2px 0' }}>
-          <span style={{ color: '#7c6af7' }}>•</span>
-          <span>{formatInline(trimmed.substring(2))}</span>
+        <div key={`${keyPrefix}-bullet-${idx}`} className="ai-bullet-item">
+          <span className="ai-bullet-dot">•</span>
+          <span className="ai-bullet-text">{formatInline(trimmed.substring(2))}</span>
         </div>
       );
     }
     const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
     if (numMatch) {
       return (
-        <div key={`${keyPrefix}-num-${idx}`} style={{ display: 'flex', gap: 6, margin: '2px 0' }}>
-          <span style={{ color: '#7c6af7', fontWeight: 600 }}>{numMatch[1]}.</span>
-          <span>{formatInline(numMatch[2])}</span>
+        <div key={`${keyPrefix}-num-${idx}`} className="ai-numbered-item">
+          <span className="ai-number-prefix">{numMatch[1]}.</span>
+          <span className="ai-numbered-text">{formatInline(numMatch[2])}</span>
         </div>
       );
     }
     return (
-      <p key={`${keyPrefix}-p-${idx}`} style={{ margin: '4px 0', lineHeight: 1.6 }}>
+      <p key={`${keyPrefix}-p-${idx}`} className="ai-paragraph" style={{ lineHeight: 1.6 }}>
         {formatInline(line)}
       </p>
     );
@@ -214,7 +212,7 @@ function renderTextLines(text, keyPrefix = '') {
 /**
  * Component to render structured AI messages including code blocks
  */
-function FormattedMessage({ content }) {
+function FormattedMessage({ content, onCopied }) {
   if (!content) return null;
 
   const codeBlockRegex = /```([a-zA-Z0-9_-]*)\s*?(?:\r?\n)([\s\S]*?)```/g;
@@ -249,7 +247,7 @@ function FormattedMessage({ content }) {
       className="ai-formatted-content"
       style={{
         fontSize: '0.92rem',
-        color: '#f1f5f9',
+        color: 'var(--text-primary)',
         wordBreak: 'break-word',
         overflowWrap: 'break-word',
         minWidth: 0,
@@ -260,7 +258,7 @@ function FormattedMessage({ content }) {
     >
       {segments.map((seg, sIdx) => {
         if (seg.type === 'code') {
-          return <CodeBlock key={`code-${sIdx}`} code={seg.code} language={seg.language} />;
+          return <CodeBlock key={`code-${sIdx}`} code={seg.code} language={seg.language} onCopied={onCopied} />;
         }
         return renderTextLines(seg.text, `seg-${sIdx}`);
       })}
@@ -271,7 +269,10 @@ function FormattedMessage({ content }) {
 const EMPTY_ARRAY = [];
 const EMPTY_MESSAGES = [];
 
-export default function AiTutorModal({ currentWord }) {
+export function AiTutorModal({ currentWord, open = false, onClose }) {
+  const { message: appMessage } = AntApp.useApp();
+  const notify = appMessage?.success ? appMessage : staticMessage;
+
   const user = useStore(s => s.user);
   const geminiApiKey = useStore(s => s.geminiApiKey);
   const setGeminiApiKey = useStore(s => s.setGeminiApiKey);
@@ -284,17 +285,26 @@ export default function AiTutorModal({ currentWord }) {
   const deleteChatSession = useStore(s => s.deleteChatSession);
   const updateActiveSessionMessages = useStore(s => s.updateActiveSessionMessages);
 
-  const [isOpen, setIsOpen] = useState(false);
-  const [apiKey, setApiKey] = useState(() => geminiApiKey || getStoredApiKey() || '');
-  const [isConfiguringKey, setIsConfiguringKey] = useState(() => !(geminiApiKey || getStoredApiKey()));
+  // Derive active key from store/storage without synchronous setState in useEffect
+  const activeKey = geminiApiKey || getStoredApiKey() || '';
+  const [manualConfigOverride, setManualConfigOverride] = useState(null);
+  const isConfiguringKey = manualConfigOverride !== null ? manualConfigOverride : !activeKey;
+
   const [inputKey, setInputKey] = useState(() => geminiApiKey || getStoredApiKey() || '');
   const [selectedModel, setSelectedModel] = useState(() => geminiModelConfig?.model || getActiveModel() || 'gemini-1.5-flash');
   const [isTestingKey, setIsTestingKey] = useState(false);
   const [keyError, setKeyError] = useState('');
   const [keySuccess, setKeySuccess] = useState('');
 
+  // Responsive Drawer width (780px desktop, 100% mobile)
+  const [drawerWidth, setDrawerWidth] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? '100%' : 780
+  );
+
   // Sidebar & Chat states
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 768
+  );
   const [searchText, setSearchText] = useState('');
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -305,16 +315,14 @@ export default function AiTutorModal({ currentWord }) {
   const chatBottomRef = useRef(null);
   const inputRef = useRef(null);
 
-  // Lock body scroll when modal is open (Scroll Chaining Prevention)
+  // Listen to viewport resize for responsive drawer width
   useEffect(() => {
-    if (isOpen) {
-      const prevOverflow = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
-      return () => {
-        document.body.style.overflow = prevOverflow || '';
-      };
-    }
-  }, [isOpen]);
+    const handleResize = () => {
+      setDrawerWidth(window.innerWidth < 768 ? '100%' : 780);
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   // Smooth scroll to bottom helper
   const scrollToBottom = (smooth = true) => {
@@ -325,19 +333,9 @@ export default function AiTutorModal({ currentWord }) {
 
   // Extract word details
   const wordText = typeof currentWord === 'string' ? currentWord : currentWord?.word;
+  const wordPhonetic = typeof currentWord === 'object' ? currentWord?.phonetic : '';
   const wordVi = typeof currentWord === 'object' ? currentWord?.vi : '';
   const wordTopic = typeof currentWord === 'object' ? currentWord?.topic : '';
-
-  // Synchronize when geminiApiKey is updated from store
-  useEffect(() => {
-    if (geminiApiKey) {
-      setApiKey(geminiApiKey);
-      setInputKey(geminiApiKey);
-      setIsConfiguringKey(false);
-    } else {
-      setApiKey('');
-    }
-  }, [geminiApiKey]);
 
   // Active session and messages
   const activeSession = useMemo(() => {
@@ -372,21 +370,22 @@ export default function AiTutorModal({ currentWord }) {
 
   // Auto-scroll chat to bottom on new message or session switch
   useEffect(() => {
-    if (displayMessages.length > 0) {
+    if (open && displayMessages.length > 0) {
       scrollToBottom(true);
       const timer = setTimeout(() => scrollToBottom(false), 80);
       return () => clearTimeout(timer);
     }
-  }, [displayMessages.length, activeSessionId]);
+  }, [open, displayMessages.length, activeSessionId]);
 
-  // Focus input when chat opens or switches
+  // Focus input when drawer opens or switches
   useEffect(() => {
-    if (isOpen && !isConfiguringKey && !isSending) {
-      setTimeout(() => {
+    if (open && !isConfiguringKey && !isSending) {
+      const timer = setTimeout(() => {
         inputRef.current?.focus?.();
-      }, 200);
+      }, 220);
+      return () => clearTimeout(timer);
     }
-  }, [isOpen, isConfiguringKey, isSending, activeSessionId]);
+  }, [open, isConfiguringKey, isSending, activeSessionId]);
 
   // Connect & verify API Key
   const handleConnectKey = async (e) => {
@@ -403,7 +402,6 @@ export default function AiTutorModal({ currentWord }) {
     try {
       const testRes = await testApiKey(inputKey);
       const cleanKey = inputKey.trim();
-      setApiKey(cleanKey);
       setGeminiApiKey(cleanKey);
 
       const workingConfig = {
@@ -417,7 +415,7 @@ export default function AiTutorModal({ currentWord }) {
       const activeModelName = workingConfig.model;
       setKeySuccess(`Kết nối thành công (${activeModelName})! Đang chuyển vào phòng học...`);
       setTimeout(() => {
-        setIsConfiguringKey(false);
+        setManualConfigOverride(false);
         setKeySuccess('');
       }, 900);
     } catch (err) {
@@ -433,16 +431,25 @@ export default function AiTutorModal({ currentWord }) {
     const apiVersion = matched ? matched.apiVersion : 'v1';
     setActiveConfig(modelName, apiVersion);
     setGeminiModelConfig({ model: modelName, apiVersion });
-    antMessage.info(`Đã đổi mô hình sang ${modelName}`);
+    notify.info(`Đã đổi mô hình sang ${modelName}`);
   };
 
   const handleClearKey = () => {
-    setApiKey('');
     setInputKey('');
     setGeminiApiKey('');
     setGeminiModelConfig(null);
-    setIsConfiguringKey(true);
-    antMessage.success('Đã xóa API Key!');
+    setManualConfigOverride(true);
+    notify.success('Đã xóa API Key!');
+  };
+
+  const handleToggleKeyConfig = () => {
+    const nextConfig = !isConfiguringKey;
+    if (nextConfig && !inputKey && activeKey) {
+      setInputKey(activeKey);
+    }
+    setManualConfigOverride(nextConfig);
+    setKeyError('');
+    setKeySuccess('');
   };
 
   // Switch to new empty chat draft
@@ -450,8 +457,8 @@ export default function AiTutorModal({ currentWord }) {
     setActiveSessionId(null);
     setInputText('');
     setChatError('');
-    setIsConfiguringKey(false);
-    if (window.innerWidth < 680) {
+    setManualConfigOverride(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setIsSidebarOpen(false);
     }
   };
@@ -461,8 +468,8 @@ export default function AiTutorModal({ currentWord }) {
     setActiveSessionId(sessionId);
     setInputText('');
     setChatError('');
-    setIsConfiguringKey(false);
-    if (window.innerWidth < 680) {
+    setManualConfigOverride(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setIsSidebarOpen(false);
     }
   };
@@ -470,7 +477,7 @@ export default function AiTutorModal({ currentWord }) {
   // Delete a session
   const handleDeleteSession = (sessionId) => {
     deleteChatSession(sessionId);
-    antMessage.success('Đã xóa đoạn chat');
+    notify.success('Đã xóa đoạn chat');
   };
 
   // Send a message
@@ -478,9 +485,8 @@ export default function AiTutorModal({ currentWord }) {
     const text = (textToSend || inputText).trim();
     if (!text || isSending) return;
 
-    const activeKey = apiKey || geminiApiKey;
     if (!activeKey) {
-      setIsConfiguringKey(true);
+      setManualConfigOverride(true);
       return;
     }
 
@@ -497,7 +503,6 @@ export default function AiTutorModal({ currentWord }) {
 
     let messagesForAi = [];
     if (!activeSessionId) {
-      // First message in a new session: auto-name by timestamp (HH:mm - DD/MM/YYYY)
       const newTitle = formatSessionTitle(new Date());
       createChatSession(userMsg, newTitle);
       messagesForAi = [userMsg];
@@ -576,26 +581,26 @@ export default function AiTutorModal({ currentWord }) {
     let prompt = '';
     if (type === 'format_words') {
       const topicName = wordTopic || 'IELTS Academic Core';
-      prompt = `📋 Hãy gợi ý 5 từ vựng IELTS Band 7.5+ đắt giá về chủ đề "${topicName}" theo đúng chuẩn định dạng Nhập hàng loạt của ứng dụng (đặt trong 1 khối mã text code block duy nhất) để tôi copy dán trực tiếp. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+      prompt = `Hãy gợi ý 5 từ vựng IELTS Band 7.5+ đắt giá về chủ đề "${topicName}" theo đúng chuẩn định dạng Nhập hàng loạt của ứng dụng (đặt trong 1 khối mã text code block duy nhất) để tôi copy dán trực tiếp. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
     } else if (type === 'guide') {
-      prompt = `❓ Hướng dẫn thật súc tích cách dùng các tính năng chính trong ứng dụng VocabMaster (Thẻ học từ mới, Thẻ kiểm tra xen kẽ, cơ chế SRS tự động) và các phím tắt. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+      prompt = `Hướng dẫn thật súc tích cách dùng các tính năng chính trong ứng dụng VocabMaster (Thẻ học từ mới, Thẻ kiểm tra xen kẽ, cơ chế SRS tự động) và các phím tắt. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
     } else if (type === 'explain') {
       if (wordText) {
-        prompt = `💡 Giải thích từ "${wordText}" (${wordVi || ''}): 1 dòng nghĩa cốt lõi, 2-3 collocations tự nhiên kèm nghĩa, 1-2 câu ví dụ ngữ cảnh IELTS Band 7.5+ kèm dịch câu. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Giải thích từ "${wordText}" (${wordVi || ''}): 1 dòng nghĩa cốt lõi, 2-3 collocations tự nhiên kèm nghĩa, 1-2 câu ví dụ ngữ cảnh IELTS Band 7.5+ kèm dịch câu. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       } else {
-        prompt = `💡 Hướng dẫn ngắn gọn cách học từ vựng nâng band Lexical Resource lên 7.5+ và cho 3 ví dụ tiêu biểu. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Hướng dẫn ngắn gọn cách học từ vựng nâng band Lexical Resource lên 7.5+ và cho 3 ví dụ tiêu biểu. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       }
     } else if (type === 'writing') {
       if (wordText) {
-        prompt = `📝 Viết trực tiếp 1 đoạn văn ngắn chuẩn IELTS Writing Task 2 có sử dụng và in đậm từ "${wordText}", kèm 1-2 lưu ý ngắn về cách dùng. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Viết trực tiếp 1 đoạn văn ngắn chuẩn IELTS Writing Task 2 có sử dụng và in đậm từ "${wordText}", kèm 1-2 lưu ý ngắn về cách dùng. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       } else {
-        prompt = `📝 Viết trực tiếp 1 đoạn văn mẫu ngắn IELTS Writing Task 2 về một chủ đề xu hướng và in đậm các từ vựng học thuật. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Viết trực tiếp 1 đoạn văn mẫu ngắn IELTS Writing Task 2 về một chủ đề xu hướng và in đậm các từ vựng học thuật. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       }
     } else if (type === 'quiz') {
       if (wordText) {
-        prompt = `🎯 Đố tôi 1 câu hỏi trắc nghiệm 4 lựa chọn A, B, C, D về cách dùng chính xác của từ "${wordText}". Đưa trực tiếp câu hỏi và 4 đáp án, chưa đưa giải thích hay đáp án vội. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Đố tôi 1 câu hỏi trắc nghiệm 4 lựa chọn A, B, C, D về cách dùng chính xác của từ "${wordText}". Đưa trực tiếp câu hỏi và 4 đáp án, chưa đưa giải thích hay đáp án vội. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       } else {
-        prompt = `🎯 Đố tôi 1 câu hỏi trắc nghiệm từ vựng IELTS Band 7.5+ (gồm câu hỏi và 4 lựa chọn A, B, C, D, chưa đưa đáp án vội). Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Đố tôi 1 câu hỏi trắc nghiệm từ vựng IELTS Band 7.5+ (gồm câu hỏi và 4 lựa chọn A, B, C, D, chưa đưa đáp án vội). Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       }
     }
 
@@ -618,19 +623,31 @@ export default function AiTutorModal({ currentWord }) {
     { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro (Tư duy & Phân tích chuyên sâu)' },
   ], []);
 
+  const handleCopiedToast = (text) => {
+    notify.success(text);
+  };
+
   // Render individual message item in chat
   const renderMessageItem = (msg) => {
     if (msg.role === 'thinking') {
       return (
-        <div key={msg.id} className="ai-message-row" style={{ padding: '6px 16px', width: '100%' }}>
-          <Flex justify="flex-start" gap={10} style={{ marginBottom: 10 }}>
-            <Avatar size={32} icon={<RobotOutlined />} style={{ backgroundColor: '#1f1b3c', flexShrink: 0, userSelect: 'none', WebkitUserSelect: 'none' }} />
-            <div
+        <div key={msg.id} className="ai-message-row">
+          <Flex justify="flex-start" align="flex-start" gap={10}>
+            <Avatar
+              size={32}
+              icon={<RobotOutlined />}
               style={{
-                background: 'rgba(255, 255, 255, 0.04)',
-                padding: '10px 16px',
-                borderRadius: '16px 16px 16px 4px',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
+                backgroundColor: 'var(--brand-tint)',
+                color: 'var(--brand-accent)',
+                border: '1px solid var(--brand-border)',
+                flexShrink: 0,
+                userSelect: 'none',
+                WebkitUserSelect: 'none',
+              }}
+            />
+            <div
+              className="ai-message-bubble ai-message-bubble--assistant"
+              style={{
                 userSelect: 'none',
                 WebkitUserSelect: 'none',
               }}
@@ -649,32 +666,38 @@ export default function AiTutorModal({ currentWord }) {
 
     if (msg.role === 'user') {
       return (
-        <div key={msg.id} className="ai-message-row" style={{ padding: '6px 16px', width: '100%' }}>
-          <Flex justify="flex-end" style={{ marginBottom: 8, width: '100%' }}>
-            <div
-              className="ai-message-bubble"
+        <div key={msg.id} className="ai-message-row">
+          <div
+            className="ai-message-bubble ai-message-bubble--user"
+            style={{
+              minWidth: 0,
+              overflowWrap: 'anywhere',
+              userSelect: 'text',
+              WebkitUserSelect: 'text',
+            }}
+          >
+            <Typography.Text
               style={{
-                maxWidth: '82%',
-                minWidth: 0,
-                background: '#7c6af7',
-                color: '#ffffff',
-                padding: '10px 14px',
-                borderRadius: '16px 16px 4px 16px',
-                boxShadow: '0 2px 8px rgba(124, 106, 247, 0.25)',
-                wordBreak: 'break-word',
-                overflowWrap: 'anywhere',
+                color: 'var(--text-primary)',
+                whiteSpace: 'pre-wrap',
                 userSelect: 'text',
                 WebkitUserSelect: 'text',
               }}
             >
-              <Typography.Text style={{ color: '#ffffff', whiteSpace: 'pre-wrap', userSelect: 'text', WebkitUserSelect: 'text' }}>
-                {msg.content}
-              </Typography.Text>
-              <div className="ai-message-time" style={{ textAlign: 'right', fontSize: 10, opacity: 0.7, marginTop: 4, userSelect: 'none', WebkitUserSelect: 'none' }}>
-                {msg.timestamp}
-              </div>
+              {msg.content}
+            </Typography.Text>
+            <div
+              className="ai-message-time"
+              style={{
+                textAlign: 'right',
+                marginTop: 4,
+                userSelect: 'none',
+                WebkitUserSelect: 'none',
+              }}
+            >
+              {msg.timestamp}
             </div>
-          </Flex>
+          </div>
         </div>
       );
     }
@@ -685,29 +708,25 @@ export default function AiTutorModal({ currentWord }) {
       (typeof msg.content === 'string' && msg.content.startsWith('🛡️'));
 
     return (
-      <div key={msg.id} className="ai-message-row" style={{ padding: '6px 16px', width: '100%' }}>
-        <Flex justify="flex-start" gap={10} style={{ marginBottom: 12, width: '100%', minWidth: 0 }}>
+      <div key={msg.id} className="ai-message-row">
+        <Flex justify="flex-start" align="flex-start" gap={10} style={{ width: '100%', minWidth: 0 }}>
           <Avatar
             size={32}
             icon={isSecurityAlert ? <SafetyCertificateOutlined /> : <RobotOutlined />}
             style={{
-              backgroundColor: isSecurityAlert ? '#ff4d4f' : '#1f1b3c',
-              border: '1px solid rgba(255, 255, 255, 0.15)',
+              backgroundColor: isSecurityAlert ? 'var(--danger-tint)' : 'var(--brand-tint)',
+              color: isSecurityAlert ? 'var(--danger)' : 'var(--brand-accent)',
+              border: isSecurityAlert ? '1px solid var(--danger-border)' : '1px solid var(--brand-border)',
               flexShrink: 0,
               userSelect: 'none',
               WebkitUserSelect: 'none',
             }}
           />
           <div
-            className="ai-message-bubble"
+            className={`ai-message-bubble ${isSecurityAlert ? 'ai-message-bubble--alert' : 'ai-message-bubble--assistant'}`}
             style={{
-              maxWidth: '85%',
               minWidth: 0,
-              background: isSecurityAlert ? 'rgba(255, 77, 79, 0.08)' : 'rgba(255, 255, 255, 0.04)',
-              border: isSecurityAlert ? '1px solid rgba(255, 77, 79, 0.3)' : '1px solid rgba(255, 255, 255, 0.08)',
-              padding: '12px 16px',
-              borderRadius: '16px 16px 16px 4px',
-              wordBreak: 'break-word',
+              flex: isSecurityAlert ? 1 : undefined,
               overflowWrap: 'anywhere',
               userSelect: 'text',
               WebkitUserSelect: 'text',
@@ -718,8 +737,15 @@ export default function AiTutorModal({ currentWord }) {
                 Lá chắn An toàn & Bảo mật
               </Tag>
             )}
-            <FormattedMessage content={msg.content} />
-            <div className="ai-message-time" style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.45)', marginTop: 6, userSelect: 'none', WebkitUserSelect: 'none' }}>
+            <FormattedMessage content={msg.content} onCopied={handleCopiedToast} />
+            <div
+              className="ai-message-time"
+              style={{
+                marginTop: 6,
+                userSelect: 'none',
+                WebkitUserSelect: 'none',
+              }}
+            >
               {msg.timestamp}
             </div>
           </div>
@@ -729,411 +755,432 @@ export default function AiTutorModal({ currentWord }) {
   };
 
   return (
-    <>
-      {/* ─── Floating Action Button ─── */}
-      <FloatButton
-        type="primary"
-        icon={<RobotOutlined style={{ fontSize: 22 }} />}
-        tooltip={user && (apiKey || geminiApiKey) ? 'IELTS AI Tutor (☁️ Đã đồng bộ Google)' : 'IELTS AI Tutor'}
-        badge={wordText ? { dot: true, color: '#52c41a' } : undefined}
-        onClick={() => {
-          setIsOpen(true);
-          if (!apiKey && !geminiApiKey) setIsConfiguringKey(true);
-        }}
-        style={{
-          right: 24,
-          bottom: 24,
-          width: 54,
-          height: 54,
-        }}
-      />
-
-      {/* ─── AI Tutor Modal Window ─── */}
-      <Modal
-        open={isOpen}
-        onCancel={() => setIsOpen(false)}
-        footer={null}
-        width={920}
-        style={{ top: 20, maxWidth: 'calc(100vw - 24px)' }}
-        styles={{
-          body: {
-            height: '80vh',
-            maxHeight: '760px',
-            minHeight: '520px',
-            display: 'flex',
-            flexDirection: 'column',
-            padding: 0,
-            overflow: 'hidden',
-          },
-        }}
-        title={
-          <Flex align="center" justify="space-between" style={{ width: '100%', paddingRight: 28 }}>
-            <Space align="center" size={10}>
-              <Avatar style={{ backgroundColor: '#7c6af7' }} icon={<RobotOutlined />} size={36} />
-              <div>
-                <Space size={6} align="center">
-                  <Typography.Text strong style={{ fontSize: 16 }}>
-                    IELTS AI Tutor
-                  </Typography.Text>
-                  <Badge status="processing" text={<span style={{ fontSize: 12, color: '#52c41a' }}>Online</span>} />
-                </Space>
-                <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
-                  Trợ lý học thuật & Luyện đề IELTS
-                </Typography.Text>
-              </div>
-            </Space>
-
-            <Space size={8}>
-              <Tooltip title={isConfiguringKey && (apiKey || geminiApiKey) ? 'Quay lại Chat' : 'Cài đặt Gemini API & Model'}>
+    <Drawer
+      open={open}
+      onClose={onClose}
+      closable={false}
+      placement="right"
+      size={drawerWidth}
+      classNames={{ body: 'ai-drawer-body' }}
+      styles={{
+        body: {
+          padding: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          height: '100%',
+          overflow: 'hidden',
+        },
+      }}
+    >
+      <div className="ai-modal-layout" style={{ flex: 1, minHeight: 0 }}>
+        {/* ─── Column 1: Sidebar (Chat Sessions) ─── */}
+        <div className={`ai-sidebar ${isSidebarOpen ? 'open' : 'closed'}`}>
+          <div className="ai-sidebar-header">
+            <Flex justify="space-between" align="center" gap={8}>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                block
+                onClick={handleNewChat}
+              >
+                Đoạn chat mới
+              </Button>
+              {drawerWidth === '100%' && (
                 <Button
-                  type={isConfiguringKey ? 'primary' : 'text'}
-                  icon={<SettingOutlined />}
-                  onClick={() => {
-                    setIsConfiguringKey(!isConfiguringKey);
-                    setKeyError('');
-                    setKeySuccess('');
-                  }}
+                  type="text"
+                  icon={<CloseOutlined />}
+                  onClick={() => setIsSidebarOpen(false)}
+                  aria-label="Đóng danh sách đoạn chat"
                 />
-              </Tooltip>
-            </Space>
-          </Flex>
-        }
-      >
-        {/* Context bar when viewing a word */}
-        {wordText && !isConfiguringKey && (
-          <div
-            style={{
-              padding: '8px 16px',
-              background: 'rgba(124, 106, 247, 0.08)',
-              borderBottom: '1px solid rgba(124, 106, 247, 0.16)',
-            }}
-          >
-            <Space size={8} wrap>
-              <Tag color="purple">Đang học</Tag>
-              <Typography.Text strong style={{ color: '#a78bfa' }}>
-                {wordText}
-              </Typography.Text>
-              {wordVi && <Typography.Text type="secondary">({wordVi})</Typography.Text>}
-              {wordTopic && <Tag color="blue">{wordTopic}</Tag>}
-            </Space>
+              )}
+            </Flex>
+            <Input.Search
+              placeholder="Tìm kiếm đoạn chat..."
+              allowClear
+              value={searchText}
+              onChange={e => setSearchText(e.target.value)}
+            />
           </div>
-        )}
 
-        {/* View 1: Settings Panel */}
-        {isConfiguringKey ? (
-          <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
-            <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-              <Collapse
-                defaultActiveKey={['config']}
-                items={[
-                  {
-                    key: 'config',
-                    label: (
-                      <Space>
-                        <KeyOutlined style={{ color: '#7c6af7' }} />
-                        <Typography.Text strong>Cài đặt Gemini API & Model</Typography.Text>
-                      </Space>
-                    ),
-                    children: (
-                      <Space orientation="vertical" size={14} style={{ width: '100%' }}>
-                        <Alert
-                          type="info"
-                          showIcon
-                          title="IELTS AI Tutor kết nối mô hình Gemini Flash siêu tốc và hoàn toàn miễn phí từ Google AI Studio."
-                        />
-
-                        {user && (apiKey || geminiApiKey) && (
-                          <Alert
-                            type="success"
-                            showIcon
-                            icon={<CloudSyncOutlined />}
-                            title={`Đã đồng bộ API Key theo tài khoản Google (${user.email})`}
-                          />
-                        )}
-
-                        <div
+          <div className="ai-sidebar-list">
+            {filteredSessions.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '30px 10px', color: 'var(--text-muted)', fontSize: 13 }}>
+                {searchText ? 'Không tìm thấy đoạn chat nào' : 'Chưa có đoạn chat nào'}
+              </div>
+            ) : (
+              filteredSessions.map(session => {
+                const isActive = session.id === activeSessionId;
+                const msgCount = session.messages?.length || 0;
+                return (
+                  <div
+                    key={session.id}
+                    className={`ai-session-item ${isActive ? 'active' : ''}`}
+                    onClick={() => handleSelectSession(session.id)}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <Flex align="center" gap={6}>
+                        <MessageOutlined
                           style={{
-                            background: 'rgba(255, 255, 255, 0.03)',
-                            padding: '12px 16px',
-                            borderRadius: 8,
+                            color: isActive ? 'var(--brand-accent)' : 'var(--text-muted)',
                             fontSize: 13,
+                            flexShrink: 0,
+                          }}
+                        />
+                        <Typography.Text
+                          strong={isActive}
+                          ellipsis
+                          style={{
+                            color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                            fontSize: 13,
+                            display: 'block',
                           }}
                         >
-                          <Typography.Text strong style={{ display: 'block', marginBottom: 6 }}>
-                            Hướng dẫn lấy API Key miễn phí (1 phút):
+                          {session.title || 'Đoạn chat'}
+                        </Typography.Text>
+                      </Flex>
+                      <Flex justify="space-between" align="center" style={{ marginTop: 4 }}>
+                        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                          {msgCount} tin nhắn
+                        </Typography.Text>
+                        {session.createdAt && (
+                          <Typography.Text type="secondary" style={{ fontSize: 10, opacity: 0.7 }}>
+                            {new Date(session.createdAt).toLocaleDateString([], { month: 'numeric', day: 'numeric' })}
                           </Typography.Text>
-                          <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 1.7 }}>
-                            <li>
-                              Truy cập{' '}
-                              <a
-                                href="https://aistudio.google.com/app/apikey"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                style={{ color: '#7c6af7', textDecoration: 'underline' }}
-                              >
-                                Google AI Studio ↗
-                              </a>
-                            </li>
-                            <li>Đăng nhập tài khoản Google và bấm <strong>Create API key</strong>.</li>
-                            <li>Sao chép key, dán vào ô bên dưới rồi nhấn <strong>Kiểm tra & Kết nối</strong>.</li>
-                          </ol>
-                        </div>
+                        )}
+                      </Flex>
+                    </div>
 
-                        <div>
-                          <Typography.Text style={{ display: 'block', marginBottom: 6 }}>
-                            Google Gemini API Key:
-                          </Typography.Text>
-                          <Input.Password
-                            placeholder="AIzaSy..."
-                            value={inputKey}
-                            onChange={(e) => setInputKey(e.target.value)}
-                            disabled={isTestingKey}
-                            size="large"
-                          />
-                        </div>
-
-                        <div>
-                          <Typography.Text style={{ display: 'block', marginBottom: 6 }}>
-                            Mô hình AI ưu tiên (Gemini Model):
-                          </Typography.Text>
-                          <Select
-                            value={selectedModel}
-                            onChange={handleModelChange}
-                            options={modelOptions}
-                            style={{ width: '100%' }}
-                            size="large"
-                          />
-                        </div>
-
-                        {keyError && <Alert type="error" showIcon title={keyError} />}
-                        {keySuccess && <Alert type="success" showIcon title={keySuccess} />}
-
-                        <Flex justify="space-between" align="center" wrap="wrap" gap={8} style={{ marginTop: 8 }}>
-                          <Button
-                            type="primary"
-                            icon={<RocketOutlined />}
-                            loading={isTestingKey}
-                            disabled={!inputKey.trim()}
-                            onClick={handleConnectKey}
-                            size="large"
-                          >
-                            Kiểm tra & Kết nối
-                          </Button>
-
-                          <Space>
-                            {(apiKey || geminiApiKey) && (
-                              <Button
-                                onClick={() => {
-                                  setInputKey(apiKey || geminiApiKey);
-                                  setIsConfiguringKey(false);
-                                  setKeyError('');
-                                }}
-                                disabled={isTestingKey}
-                              >
-                                Quay lại chat
-                              </Button>
-                            )}
-
-                            {(apiKey || geminiApiKey) && (
-                              <Popconfirm
-                                title="Xóa API Key?"
-                                description="Xóa API Key khỏi ứng dụng và tài khoản Google?"
-                                onConfirm={handleClearKey}
-                                okText="Xóa"
-                                cancelText="Hủy"
-                                okButtonProps={{ danger: true }}
-                              >
-                                <Button danger disabled={isTestingKey}>
-                                  Xóa Key
-                                </Button>
-                              </Popconfirm>
-                            )}
-                          </Space>
-                        </Flex>
-                      </Space>
-                    ),
-                  },
-                ]}
-              />
-
-              <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', textAlign: 'center' }}>
-                {user ? (
-                  <>☁️ Key và lịch sử học tập được đồng bộ bảo mật qua Cloud Firestore theo tài khoản Google của bạn.</>
-                ) : (
-                  <>🔒 Key được lưu an toàn trên trình duyệt của bạn (localStorage) và chỉ gửi trực tiếp tới máy chủ Google API.</>
-                )}
-              </Typography.Text>
-            </Space>
-          </div>
-        ) : (
-          /* View 2: Multi-Session 2-Column Chat Layout */
-          <div className="ai-modal-layout">
-            {/* ─── Column 1: Sidebar (Chat Sessions) ─── */}
-            <div
-              className={`ai-sidebar ${isSidebarOpen ? 'open' : 'closed'}`}
-              style={{
-                width: isSidebarOpen ? 260 : 0,
-                minWidth: isSidebarOpen ? 260 : 0,
-                maxWidth: 260,
-              }}
-            >
-              <div className="ai-sidebar-header">
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  block
-                  onClick={handleNewChat}
-                  style={{
-                    background: 'linear-gradient(135deg, #7c6af7 0%, #5b52e0 100%)',
-                    border: 'none',
-                    height: 38,
-                    fontWeight: 600,
-                    boxShadow: '0 2px 8px rgba(124, 106, 247, 0.3)',
-                  }}
-                >
-                  Đoạn chat mới
-                </Button>
-                <Input.Search
-                  placeholder="Tìm kiếm đoạn chat..."
-                  allowClear
-                  value={searchText}
-                  onChange={e => setSearchText(e.target.value)}
-                  style={{ marginTop: 10 }}
-                />
-              </div>
-
-              <div className="ai-sidebar-list">
-                {filteredSessions.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '30px 10px', color: 'rgba(255, 255, 255, 0.4)', fontSize: 13 }}>
-                    {searchText ? 'Không tìm thấy đoạn chat nào' : 'Chưa có đoạn chat nào'}
-                  </div>
-                ) : (
-                  filteredSessions.map(session => {
-                    const isActive = session.id === activeSessionId;
-                    const msgCount = session.messages?.length || 0;
-                    return (
-                      <div
-                        key={session.id}
-                        className={`ai-session-item ${isActive ? 'active' : ''}`}
-                        onClick={() => handleSelectSession(session.id)}
-                      >
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <Flex align="center" gap={6}>
-                            <MessageOutlined style={{ color: isActive ? '#a78bfa' : '#94a3b8', fontSize: 13, flexShrink: 0 }} />
-                            <Typography.Text
-                              strong={isActive}
-                              ellipsis
-                              style={{
-                                color: isActive ? '#ffffff' : '#cbd5e1',
-                                fontSize: 13,
-                                display: 'block',
-                              }}
-                            >
-                              {session.title || 'Đoạn chat'}
-                            </Typography.Text>
-                          </Flex>
-                          <Flex justify="space-between" align="center" style={{ marginTop: 4 }}>
-                            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                              {msgCount} tin nhắn
-                            </Typography.Text>
-                            {session.createdAt && (
-                              <Typography.Text type="secondary" style={{ fontSize: 10, opacity: 0.6 }}>
-                                {new Date(session.createdAt).toLocaleDateString([], { month: 'numeric', day: 'numeric' })}
-                              </Typography.Text>
-                            )}
-                          </Flex>
-                        </div>
-
-                        <Popconfirm
-                          title="Xóa đoạn chat?"
-                          description="Bạn có chắc chắn muốn xóa đoạn chat này?"
-                          onConfirm={(e) => {
-                            e?.stopPropagation?.();
-                            handleDeleteSession(session.id);
-                          }}
-                          onCancel={(e) => e?.stopPropagation?.()}
-                          okText="Xóa"
-                          cancelText="Hủy"
-                          okButtonProps={{ danger: true }}
-                        >
-                          <Button
-                            type="text"
-                            danger
-                            size="small"
-                            icon={<DeleteOutlined />}
-                            onClick={(e) => e.stopPropagation()}
-                            className="ai-session-delete-btn"
-                          />
-                        </Popconfirm>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* ─── Column 2: Main Chat View ─── */}
-            <div className="ai-chat-main">
-              {/* Header Bar */}
-              <div className="ai-chat-header">
-                <Space size={10} align="center" style={{ minWidth: 0, flex: 1 }}>
-                  <Tooltip title={isSidebarOpen ? 'Thu gọn danh sách' : 'Mở danh sách đoạn chat'}>
-                    <Button
-                      type="text"
-                      icon={isSidebarOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
-                      onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-                    />
-                  </Tooltip>
-
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <Flex align="center" gap={8}>
-                      <Typography.Text
-                        strong
-                        ellipsis
-                        style={{ fontSize: 15, color: '#f1f5f9', maxWidth: 300 }}
-                      >
-                        {activeSession ? activeSession.title : 'Đoạn chat mới'}
-                      </Typography.Text>
-                      <Tag color="purple" style={{ margin: 0 }}>
-                        {activeSession ? `${currentMessages.length} tin nhắn` : 'Mới'}
-                      </Tag>
-                    </Flex>
-                  </div>
-                </Space>
-
-                <Space size={8}>
-                  {activeSession && currentMessages.length > 0 && (
                     <Popconfirm
-                      title="Xóa đoạn chat này?"
-                      description="Bạn có chắc chắn muốn xóa toàn bộ tin nhắn trong đoạn chat này?"
-                      onConfirm={() => {
-                        handleDeleteSession(activeSession.id);
+                      title="Xóa đoạn chat?"
+                      description="Bạn có chắc chắn muốn xóa đoạn chat này?"
+                      onConfirm={(e) => {
+                        e?.stopPropagation?.();
+                        handleDeleteSession(session.id);
                       }}
+                      onCancel={(e) => e?.stopPropagation?.()}
                       okText="Xóa"
                       cancelText="Hủy"
                       okButtonProps={{ danger: true }}
                     >
-                      <Tooltip title="Xóa đoạn chat hiện tại">
-                        <Button type="text" danger icon={<DeleteOutlined />} />
-                      </Tooltip>
+                      <Button
+                        type="text"
+                        danger
+                        size="small"
+                        icon={<DeleteOutlined />}
+                        onClick={(e) => e.stopPropagation()}
+                        className="ai-session-delete-btn"
+                        aria-label="Xóa đoạn chat"
+                      />
                     </Popconfirm>
-                  )}
-                </Space>
-              </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
 
-              {/* Native Smooth Scroll Messages Container */}
+        {/* ─── Column 2: Main Chat / Config View ─── */}
+        <div className="ai-chat-main">
+          {/* Header Bar */}
+          <div className="ai-chat-header">
+            <Flex align="center" gap={10} style={{ minWidth: 0, flex: 1 }}>
+              <Tooltip title={isSidebarOpen ? 'Thu gọn danh sách' : 'Mở danh sách đoạn chat'}>
+                <Button
+                  type="text"
+                  icon={isSidebarOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
+                  onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+                  aria-label="Ẩn/hiện danh sách đoạn chat"
+                />
+              </Tooltip>
+
+              <Avatar
+                size={32}
+                icon={<RobotOutlined />}
+                style={{
+                  backgroundColor: 'var(--brand-tint)',
+                  color: 'var(--brand-accent)',
+                  border: '1px solid var(--brand-border)',
+                  flexShrink: 0,
+                }}
+              />
+
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <Flex align="center" gap={8} wrap="wrap">
+                  <Typography.Text
+                    strong
+                    ellipsis
+                    style={{ fontSize: 15, color: 'var(--text-primary)', maxWidth: 260 }}
+                  >
+                    {isConfiguringKey
+                      ? 'Cài đặt Gemini API & Model'
+                      : (activeSession ? activeSession.title : 'AI Vocab Tutor')}
+                  </Typography.Text>
+                  {!isConfiguringKey && (
+                    <Badge
+                      status={activeKey ? 'processing' : 'default'}
+                      text={
+                        <span style={{ fontSize: 11, color: activeKey ? 'var(--success)' : 'var(--text-muted)' }}>
+                          {activeSession ? `${currentMessages.length} tin nhắn` : (activeKey ? 'Sẵn sàng' : 'Chưa có Key')}
+                        </span>
+                      }
+                    />
+                  )}
+                </Flex>
+              </div>
+            </Flex>
+
+            <Space size={4} style={{ flexShrink: 0 }}>
+              {activeSession && currentMessages.length > 0 && !isConfiguringKey && (
+                <Popconfirm
+                  title="Xóa đoạn chat này?"
+                  description="Bạn có chắc chắn muốn xóa toàn bộ tin nhắn trong đoạn chat này?"
+                  onConfirm={() => handleDeleteSession(activeSession.id)}
+                  okText="Xóa"
+                  cancelText="Hủy"
+                  okButtonProps={{ danger: true }}
+                >
+                  <Tooltip title="Xóa đoạn chat hiện tại">
+                    <Button type="text" danger icon={<DeleteOutlined />} aria-label="Xóa đoạn chat hiện tại" />
+                  </Tooltip>
+                </Popconfirm>
+              )}
+
+              <Tooltip title={isConfiguringKey && activeKey ? 'Quay lại Chat' : 'Cài đặt Gemini API & Model'}>
+                <Button
+                  type={isConfiguringKey ? 'primary' : 'text'}
+                  icon={<KeyOutlined />}
+                  onClick={handleToggleKeyConfig}
+                  aria-label="Cài đặt API Key"
+                />
+              </Tooltip>
+
+              <Tooltip title="Đóng AI Tutor">
+                <Button
+                  type="text"
+                  icon={<CloseOutlined />}
+                  onClick={onClose}
+                  aria-label="Đóng AI Tutor"
+                />
+              </Tooltip>
+            </Space>
+          </div>
+
+          {/* Context strip when viewing a word */}
+          {wordText && !isConfiguringKey && (
+            <div className="ai-context-strip">
+              <Flex align="center" gap={8} wrap="wrap" style={{ minWidth: 0 }}>
+                <Tag color="cyan" style={{ margin: 0 }}>Đang học</Tag>
+                <Typography.Text strong style={{ color: 'var(--brand-accent)' }}>
+                  {wordText}
+                </Typography.Text>
+                {wordPhonetic && (
+                  <span className="ipa-text" style={{ fontSize: '0.8rem' }}>
+                    {wordPhonetic}
+                  </span>
+                )}
+                {wordVi && (
+                  <Typography.Text type="secondary" style={{ fontSize: '0.8125rem' }}>
+                    ({wordVi})
+                  </Typography.Text>
+                )}
+                {wordTopic && <Tag color="blue" style={{ margin: 0 }}>{wordTopic}</Tag>}
+              </Flex>
+            </div>
+          )}
+
+          {/* View 1: Gemini API Key Settings Panel */}
+          {isConfiguringKey ? (
+            <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px', minHeight: 0 }}>
+              <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+                <Collapse
+                  defaultActiveKey={['config']}
+                  items={[
+                    {
+                      key: 'config',
+                      label: (
+                        <Space>
+                          <KeyOutlined style={{ color: 'var(--brand-accent)' }} />
+                          <Typography.Text strong>Cài đặt Gemini API & Model</Typography.Text>
+                        </Space>
+                      ),
+                      children: (
+                        <Space orientation="vertical" size={14} style={{ width: '100%' }}>
+                          <Alert
+                            type="info"
+                            showIcon
+                            title="AI Vocab Tutor kết nối mô hình Gemini Flash siêu tốc và miễn phí từ Google AI Studio."
+                          />
+
+                          {user && activeKey && (
+                            <Alert
+                              type="success"
+                              showIcon
+                              icon={<CloudSyncOutlined />}
+                              title={`Đã đồng bộ API Key theo tài khoản Google (${user.email})`}
+                            />
+                          )}
+
+                          <div
+                            style={{
+                              background: 'var(--bg-subtle)',
+                              border: '1px solid var(--border-subtle)',
+                              padding: '12px 16px',
+                              borderRadius: 'var(--radius-md)',
+                              fontSize: 13,
+                            }}
+                          >
+                            <Typography.Text strong style={{ display: 'block', marginBottom: 6 }}>
+                              Hướng dẫn lấy API Key miễn phí (1 phút):
+                            </Typography.Text>
+                            <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 1.7 }}>
+                              <li>
+                                Truy cập{' '}
+                                <a
+                                  href="https://aistudio.google.com/app/apikey"
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  style={{
+                                    color: 'var(--brand-accent)',
+                                    textDecoration: 'underline',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                  }}
+                                >
+                                  <span>Google AI Studio</span>
+                                  <ExportOutlined style={{ fontSize: 11 }} />
+                                </a>
+                              </li>
+                              <li>Đăng nhập tài khoản Google và bấm <strong>Create API key</strong>.</li>
+                              <li>Sao chép key, dán vào ô bên dưới rồi nhấn <strong>Kiểm tra & Kết nối</strong>.</li>
+                            </ol>
+                          </div>
+
+                          <div>
+                            <Typography.Text style={{ display: 'block', marginBottom: 6 }}>
+                              Google Gemini API Key:
+                            </Typography.Text>
+                            <Input.Password
+                              placeholder="AIzaSy..."
+                              value={inputKey}
+                              onChange={(e) => setInputKey(e.target.value)}
+                              disabled={isTestingKey}
+                              size="large"
+                            />
+                          </div>
+
+                          <div>
+                            <Typography.Text style={{ display: 'block', marginBottom: 6 }}>
+                              Mô hình AI ưu tiên (Gemini Model):
+                            </Typography.Text>
+                            <Select
+                              value={selectedModel}
+                              onChange={handleModelChange}
+                              options={modelOptions}
+                              style={{ width: '100%' }}
+                              size="large"
+                            />
+                          </div>
+
+                          {keyError && <Alert type="error" showIcon title={keyError} />}
+                          {keySuccess && <Alert type="success" showIcon title={keySuccess} />}
+
+                          <Flex justify="space-between" align="center" wrap="wrap" gap={8} style={{ marginTop: 8 }}>
+                            <Button
+                              type="primary"
+                              icon={<RocketOutlined />}
+                              loading={isTestingKey}
+                              disabled={!inputKey.trim()}
+                              onClick={handleConnectKey}
+                              size="large"
+                            >
+                              Kiểm tra & Kết nối
+                            </Button>
+
+                            <Space>
+                              {activeKey && (
+                                <Button
+                                  onClick={() => {
+                                    setInputKey(activeKey);
+                                    setManualConfigOverride(false);
+                                    setKeyError('');
+                                  }}
+                                  disabled={isTestingKey}
+                                >
+                                  Quay lại chat
+                                </Button>
+                              )}
+
+                              {activeKey && (
+                                <Popconfirm
+                                  title="Xóa API Key?"
+                                  description="Xóa API Key khỏi ứng dụng và tài khoản Google?"
+                                  onConfirm={handleClearKey}
+                                  okText="Xóa"
+                                  cancelText="Hủy"
+                                  okButtonProps={{ danger: true }}
+                                >
+                                  <Button danger disabled={isTestingKey}>
+                                    Xóa Key
+                                  </Button>
+                                </Popconfirm>
+                              )}
+                            </Space>
+                          </Flex>
+                        </Space>
+                      ),
+                    },
+                  ]}
+                />
+
+                <Typography.Text
+                  type="secondary"
+                  style={{
+                    fontSize: 12,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  {user ? (
+                    <>
+                      <CloudSyncOutlined />
+                      <span>Key và lịch sử học tập được đồng bộ bảo mật qua Cloud Firestore theo tài khoản Google của bạn.</span>
+                    </>
+                  ) : (
+                    <>
+                      <LockOutlined />
+                      <span>Key được lưu an toàn trên trình duyệt của bạn (localStorage) và chỉ gửi trực tiếp tới máy chủ Google API.</span>
+                    </>
+                  )}
+                </Typography.Text>
+              </Space>
+            </div>
+          ) : (
+            <>
+              {/* View 2: Messages Container */}
               <div className="ai-messages-container" ref={chatContainerRef}>
                 {displayMessages.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '36px 16px', margin: 'auto' }}>
-                    <Avatar size={54} icon={<RobotOutlined />} style={{ backgroundColor: '#7c6af7', marginBottom: 16 }} />
-                    <Typography.Title level={4} style={{ margin: '0 0 8px 0', color: '#f1f5f9' }}>
-                      Chào mừng bạn đến với IELTS AI Tutor!
+                    <Avatar
+                      size={54}
+                      icon={<RobotOutlined />}
+                      style={{
+                        backgroundColor: 'var(--brand-tint)',
+                        color: 'var(--brand-accent)',
+                        border: '1px solid var(--brand-border)',
+                        marginBottom: 16,
+                      }}
+                    />
+                    <Typography.Title level={4} style={{ margin: '0 0 8px 0', color: 'var(--text-primary)' }}>
+                      Chào mừng bạn đến với AI Vocab Tutor
                     </Typography.Title>
-                    <Typography.Paragraph type="secondary" style={{ maxWidth: 460, margin: '0 auto 16px auto', fontSize: 13 }}>
-                      Tôi là gia sư AI đồng hành cùng bạn nâng band Lexical Resource lên <strong>Band 7.5+</strong>. Hãy hỏi tôi về collocations, ví dụ học thuật, đoạn văn mẫu hoặc các câu hỏi đố vui nhé!
+                    <Typography.Paragraph type="secondary" style={{ maxWidth: 440, margin: '0 auto 16px auto', fontSize: 13 }}>
+                      Tôi là gia sư AI đồng hành cùng bạn mở rộng vốn từ vựng TOEIC, IELTS và giao tiếp. Hãy hỏi tôi về collocations, ví dụ ngữ cảnh, đoạn văn mẫu hoặc các câu hỏi trắc nghiệm.
                     </Typography.Paragraph>
-                    <Tag color="purple" style={{ padding: '4px 10px', fontSize: 12 }}>
-                      💬 Nhập tin nhắn bên dưới để bắt đầu đoạn chat mới
+                    <Tag color="cyan" icon={<MessageOutlined />} style={{ padding: '4px 10px', fontSize: 12 }}>
+                      Nhập tin nhắn bên dưới để bắt đầu đoạn chat mới
                     </Tag>
                   </div>
                 ) : (
@@ -1161,26 +1208,28 @@ export default function AiTutorModal({ currentWord }) {
 
               {/* Quick Prompts Suggestions */}
               <div
+                className="ai-prompts-drawer"
                 style={{
-                  padding: '6px 16px 8px',
-                  borderTop: '1px solid rgba(255, 255, 255, 0.06)',
-                  background: 'rgba(0, 0, 0, 0.15)',
+                  flexDirection: 'column',
                   flexShrink: 0,
                   userSelect: 'none',
                   WebkitUserSelect: 'none',
                 }}
               >
-                <Flex justify="space-between" align="center" style={{ marginBottom: isPromptsOpen ? 6 : 0 }}>
-                  <Typography.Text type="secondary" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    💡 Gợi ý hỏi nhanh:
+                <Flex justify="space-between" align="center" style={{ width: '100%' }}>
+                  <Typography.Text type="secondary" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <BulbOutlined style={{ color: 'var(--brand-accent)' }} />
+                    <span>Gợi ý hỏi nhanh:</span>
                   </Typography.Text>
                   <Button
                     type="text"
                     size="small"
+                    icon={isPromptsOpen ? <UpOutlined /> : <DownOutlined />}
+                    iconPlacement="end"
                     onClick={() => setIsPromptsOpen(!isPromptsOpen)}
-                    style={{ fontSize: 11, padding: '0 6px', height: 20, color: 'rgba(255, 255, 255, 0.45)' }}
+                    style={{ fontSize: 11, padding: '0 6px', height: 22, color: 'var(--text-muted)' }}
                   >
-                    {isPromptsOpen ? 'Thu gọn ▲' : 'Mở rộng ▼'}
+                    {isPromptsOpen ? 'Thu gọn' : 'Mở rộng'}
                   </Button>
                 </Flex>
                 {isPromptsOpen && (
@@ -1188,83 +1237,82 @@ export default function AiTutorModal({ currentWord }) {
                     <Button
                       type="dashed"
                       size="small"
+                      icon={<UnorderedListOutlined />}
                       onClick={() => handleQuickPrompt('format_words')}
                       disabled={isSending}
                     >
-                      📋 5 từ chuẩn format
+                      5 từ chuẩn format
                     </Button>
                     <Button
                       type="dashed"
                       size="small"
+                      icon={<QuestionCircleOutlined />}
                       onClick={() => handleQuickPrompt('guide')}
                       disabled={isSending}
                     >
-                      ❓ Hướng dẫn sử dụng app
+                      Hướng dẫn sử dụng app
                     </Button>
                     <Button
                       type="dashed"
                       size="small"
+                      icon={<BulbOutlined />}
                       onClick={() => handleQuickPrompt('explain')}
                       disabled={isSending}
                     >
-                      💡 Phân tích từ đang xem Band 7+
+                      Phân tích từ đang xem Band 7+
                     </Button>
                     <Button
                       type="dashed"
                       size="small"
+                      icon={<EditOutlined />}
                       onClick={() => handleQuickPrompt('writing')}
                       disabled={isSending}
                     >
-                      📝 Viết Task 2 với từ này
+                      Viết Task 2 với từ này
                     </Button>
                     <Button
                       type="dashed"
                       size="small"
+                      icon={<AimOutlined />}
                       onClick={() => handleQuickPrompt('quiz')}
                       disabled={isSending}
                     >
-                      🎯 Đố tôi câu hỏi trắc nghiệm
+                      Đố tôi câu hỏi trắc nghiệm
                     </Button>
                   </Space>
                 )}
               </div>
 
               {/* Chat Input Bar */}
-              <div
-                style={{
-                  padding: '12px 16px',
-                  borderTop: '1px solid rgba(255, 255, 255, 0.08)',
-                  background: '#16142a',
-                  flexShrink: 0,
-                }}
-              >
-                <Flex gap={8} align="flex-end">
-                  <Input.TextArea
-                    ref={inputRef}
-                    autoSize={{ minRows: 1, maxRows: 4 }}
-                    placeholder={
-                      wordText
-                        ? `Hỏi AI về "${wordText}" hoặc chọn gợi ý trên... (Enter để gửi)`
-                        : 'Nhập câu hỏi để cùng luyện tập IELTS... (Enter để gửi)'
-                    }
-                    value={inputText}
-                    onChange={e => setInputText(e.target.value)}
-                    onKeyDown={handleKeyDown}
-                    disabled={isSending}
-                  />
-                  <Button
-                    type="primary"
-                    icon={<SendOutlined />}
-                    loading={isSending}
-                    disabled={!inputText.trim() || isSending}
-                    onClick={() => handleSendMessage()}
-                  />
-                </Flex>
+              <div className="ai-input-dock" style={{ flexShrink: 0 }}>
+                <Input.TextArea
+                  ref={inputRef}
+                  autoSize={{ minRows: 1, maxRows: 4 }}
+                  placeholder={
+                    wordText
+                      ? `Hỏi AI về "${wordText}" hoặc chọn gợi ý trên... (Enter để gửi)`
+                      : 'Nhập câu hỏi để cùng luyện tập từ vựng... (Enter để gửi)'
+                  }
+                  value={inputText}
+                  onChange={e => setInputText(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  disabled={isSending}
+                />
+                <Button
+                  type="primary"
+                  icon={<SendOutlined />}
+                  loading={isSending}
+                  disabled={!inputText.trim() || isSending}
+                  onClick={() => handleSendMessage()}
+                  aria-label="Gửi tin nhắn"
+                />
               </div>
-            </div>
-          </div>
-        )}
-      </Modal>
-    </>
+            </>
+          )}
+        </div>
+      </div>
+    </Drawer>
   );
 }
+
+export default AiTutorModal;
