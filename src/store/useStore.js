@@ -19,15 +19,62 @@ const LOCAL_EDITED_WORDS_KEY = 'vocab_edited_words';
 const LOCAL_DELETED_WORDS_KEY = 'vocab_deleted_word_ids';
 const EXAM_SETTINGS_KEY = 'vocab_exam_settings';
 const EXAM_HISTORY_KEY = 'vocab_exam_history';
+const UI_THEME_KEY = 'vocab_ui_theme';
+
+export function loadStoredUiTheme() {
+  try {
+    if (typeof localStorage === 'undefined') return 'light';
+    return localStorage.getItem(UI_THEME_KEY) === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+function persistAndApplyUiTheme(theme) {
+  const next = theme === 'dark' ? 'dark' : 'light';
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(UI_THEME_KEY, next);
+    }
+  } catch {
+    // Ignore storage errors in restricted or test environments
+  }
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.setAttribute('data-theme', next);
+    document.documentElement.style.colorScheme = next;
+  }
+  return next;
+}
+
+const ALLOWED_EXAM_TYPES = ['fill_blank', 'typed_recall', 'translate'];
 
 export const DEFAULT_EXAM_SETTINGS = {
   wordCount: 10,
   selectionMode: 'random', // 'random' | 'due_or_oldest' | 'manual'
   topicFilter: 'all',
-  enabledTypes: ['fill_blank', 'reorder', 'translate'],
+  enabledTypes: ['fill_blank', 'typed_recall', 'translate'],
+  activeRecallHideTarget: true,
   timerMode: 'none', // 'none' | 'countdown'
   manualWordIds: [],
 };
+
+/**
+ * Normalize exam settings so only supported types ('fill_blank', 'typed_recall', 'translate') are retained.
+ */
+export function sanitizeExamSettings(settings) {
+  const merged = {
+    ...DEFAULT_EXAM_SETTINGS,
+    ...(settings && typeof settings === 'object' ? settings : {}),
+  };
+  const rawTypes = Array.isArray(merged.enabledTypes) ? merged.enabledTypes : [];
+  const filteredTypes = Array.from(new Set(rawTypes.filter((t) => ALLOWED_EXAM_TYPES.includes(t))));
+  return {
+    ...merged,
+    enabledTypes: filteredTypes.length > 0 ? filteredTypes : [...DEFAULT_EXAM_SETTINGS.enabledTypes],
+    activeRecallHideTarget:
+      typeof merged.activeRecallHideTarget === 'boolean' ? merged.activeRecallHideTarget : true,
+  };
+}
 
 export function loadStoredExamHistory() {
   try {
@@ -52,9 +99,9 @@ export function saveStoredExamHistory(history) {
 function loadStoredExamSettings() {
   try {
     const saved = localStorage.getItem(EXAM_SETTINGS_KEY);
-    return saved ? { ...DEFAULT_EXAM_SETTINGS, ...JSON.parse(saved) } : DEFAULT_EXAM_SETTINGS;
+    return saved ? sanitizeExamSettings(JSON.parse(saved)) : sanitizeExamSettings(DEFAULT_EXAM_SETTINGS);
   } catch {
-    return DEFAULT_EXAM_SETTINGS;
+    return sanitizeExamSettings(DEFAULT_EXAM_SETTINGS);
   }
 }
 
@@ -112,6 +159,10 @@ function initWordState() {
     status: 'unseen', // 'unseen' | 'learning' | 'mastered' | 'tested'
     correctStreak: 0, // 0, 1, or 2 (needs 2 for mastered)
     srsStage: 0,
+    reviewCount: 0, // completed 2-check quiz cycles
+    cycleChecks: 0, // 0 or 1: checks completed in current cycle
+    wrongCount: 0,
+    weakScore: 0,
     lastReviewedAt: null,
     nextReviewAt: null,
   };
@@ -124,11 +175,24 @@ export const useStore = create((set, get) => ({
   user: null,
   setUser: (user) => set({ user }),
 
+  // ─── UI Theme ───────────────────────────────────────
+  uiTheme: loadStoredUiTheme(),
+  setUiTheme: (theme) => {
+    const next = persistAndApplyUiTheme(theme);
+    set({ uiTheme: next });
+  },
+  toggleUiTheme: () => {
+    const next = get().uiTheme === 'dark' ? 'light' : 'dark';
+    persistAndApplyUiTheme(next);
+    set({ uiTheme: next });
+  },
+
   // ─── Vocabulary ─────────────────────────────────────
   customWords: loadCustomWords(),
   editedWords: loadLocalEditedWords(),
   deletedWordIds: loadLocalDeletedWordIds(),
-  progress: loadLocalProgress(), // { wordId: { status, correctStreak, srsStage, lastReviewedAt, nextReviewAt } }
+  progress: loadLocalProgress(), // { wordId: { status, correctStreak, srsStage, reviewCount, cycleChecks, lastReviewedAt, nextReviewAt } }
+  lastQuizzedWordId: null,
 
   // ─── AI Tutor & Gemini ──────────────────────────────
   geminiApiKey: getStoredApiKey(),
@@ -348,13 +412,14 @@ export const useStore = create((set, get) => ({
   topicFilter: 'all',
   setTopicFilter: (t) => set({ topicFilter: t }),
 
-  // ─── Exam Settings (IELTS Exam Arena) ───────────────
+  // ─── Exam Settings (TOEIC & Work Arena) ──────────────
   examSettings: loadStoredExamSettings(),
   setExamSettings: (settingsOrUpdater) => {
     set(state => {
-      const newSettings = typeof settingsOrUpdater === 'function'
+      const rawSettings = typeof settingsOrUpdater === 'function'
         ? settingsOrUpdater(state.examSettings)
         : { ...state.examSettings, ...settingsOrUpdater };
+      const newSettings = sanitizeExamSettings(rawSettings);
       saveStoredExamSettings(newSettings);
       if (state.firestoreSave) {
         state.firestoreSave(
@@ -491,7 +556,7 @@ export const useStore = create((set, get) => ({
     }
   },
 
-  markMastered: (id) => {
+  markMastered: (id, extraUpdates = {}) => {
     const { getWordState, updateWordState, srsMode, addHistory, getAllWords } = get();
     const ws = getWordState(id);
     const word = getAllWords().find(w => w.id === id);
@@ -503,32 +568,60 @@ export const useStore = create((set, get) => ({
       srsStage: newStage,
       lastReviewedAt: Date.now(),
       nextReviewAt: Date.now() + interval,
+      ...extraUpdates,
     });
-    addHistory({ type: 'mastered', word: word?.word || id, time: Date.now() });
+    addHistory({
+      type: 'mastered',
+      word: word?.word || id,
+      time: Date.now(),
+      ...(extraUpdates.reviewCount !== undefined ? { reviewCount: extraUpdates.reviewCount } : {}),
+    });
   },
 
   handleQuizAnswer: (wordId, correct) => {
     const { getWordState, updateWordState, markMastered, addHistory, getAllWords, addQuizResult } = get();
     const ws = getWordState(wordId);
     const word = getAllWords().find(w => w.id === wordId);
+    set({ lastQuizzedWordId: wordId });
     addQuizResult(correct);
 
     if (correct) {
       const newStreak = (ws.correctStreak || 0) + 1;
+      const nextCycle = (ws.cycleChecks || 0) + 1;
+      const completedPair = nextCycle >= 2;
+      const nextReviewCount = (ws.reviewCount || 0) + (completedPair ? 1 : 0);
+      const finalCycleChecks = completedPair ? 0 : nextCycle;
+
+      const nextWeakScore = Math.max((ws.weakScore || 0) - 1, 0);
+      const currentWrongCount = ws.wrongCount || 0;
+
       if (newStreak >= 2) {
-        markMastered(wordId);
+        markMastered(wordId, {
+          reviewCount: nextReviewCount,
+          cycleChecks: finalCycleChecks,
+          weakScore: nextWeakScore,
+          wrongCount: currentWrongCount,
+        });
       } else {
         updateWordState(wordId, {
           correctStreak: newStreak,
+          reviewCount: nextReviewCount,
+          cycleChecks: finalCycleChecks,
+          weakScore: nextWeakScore,
+          wrongCount: currentWrongCount,
           lastReviewedAt: Date.now(),
         });
         addHistory({ type: 'correct', streak: newStreak, word: word?.word || wordId, time: Date.now() });
       }
     } else {
-      // Wrong: reset streak, keep in learning, maybe demote SRS
+      // Wrong: reset streak and cycleChecks, keep reviewCount, maybe demote SRS
       const newStage = Math.max((ws.srsStage || 0) - 1, 0);
       updateWordState(wordId, {
         correctStreak: 0,
+        cycleChecks: 0,
+        reviewCount: ws.reviewCount || 0,
+        wrongCount: (ws.wrongCount || 0) + 1,
+        weakScore: Math.min((ws.weakScore || 0) + 2, 6),
         srsStage: newStage,
         lastReviewedAt: Date.now(),
         status: 'learning',
@@ -572,6 +665,8 @@ export const useStore = create((set, get) => ({
             status: 'tested',
             nextReviewAt: now + 14 * 24 * 60 * 60 * 1000, // 14 days
             srsStage: (currentWs.srsStage || 0) + 1,
+            weakScore: Math.max((currentWs.weakScore || 0) - 2, 0),
+            wrongCount: currentWs.wrongCount || 0,
             lastReviewedAt: now,
           };
           newHistory.unshift({
@@ -586,6 +681,8 @@ export const useStore = create((set, get) => ({
             status: 'learning',
             correctStreak: 0,
             srsStage: 0,
+            wrongCount: (currentWs.wrongCount || 0) + 1,
+            weakScore: Math.min((currentWs.weakScore || 0) + 2, 6),
             nextReviewAt: now,
             lastReviewedAt: now,
           };
@@ -768,7 +865,13 @@ export const useStore = create((set, get) => ({
           state.chatSessions
         );
       }
-      return { progress: newProgress, sessionCorrect: 0, sessionTotal: 0, history: [] };
+      return {
+        progress: newProgress,
+        lastQuizzedWordId: null,
+        sessionCorrect: 0,
+        sessionTotal: 0,
+        history: [],
+      };
     });
   },
 
@@ -787,7 +890,7 @@ export const useStore = create((set, get) => ({
       examHistory,
     } = data;
     if (examSettings && typeof examSettings === 'object') {
-      const mergedSettings = { ...DEFAULT_EXAM_SETTINGS, ...examSettings };
+      const mergedSettings = sanitizeExamSettings(examSettings);
       saveStoredExamSettings(mergedSettings);
     }
     if (Array.isArray(examHistory)) {
@@ -817,7 +920,7 @@ export const useStore = create((set, get) => ({
       updates.deletedWordIds = deletedWordIds;
     }
     if (examSettings && typeof examSettings === 'object') {
-      updates.examSettings = { ...DEFAULT_EXAM_SETTINGS, ...examSettings };
+      updates.examSettings = sanitizeExamSettings(examSettings);
     }
     if (Array.isArray(examHistory)) {
       updates.examHistory = examHistory.slice(0, 30);

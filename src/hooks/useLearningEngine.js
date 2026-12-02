@@ -1,6 +1,19 @@
 import { useMemo, useCallback } from 'react';
 import { useStore } from '../store/useStore';
-import { generateQuizQuestion, INTERLEAVE_MODES } from '../utils/srs';
+import {
+  generateQuizQuestion,
+  INTERLEAVE_MODES,
+  selectPriorityLearningWord,
+} from '../utils/srs';
+
+function buildPriorityQuizCard(learning, progress, lastQuizzedWordId, allFilteredWords) {
+  const word = selectPriorityLearningWord(learning, progress, lastQuizzedWordId);
+  if (!word) return null;
+  const ws = progress[word.id];
+  const direction = (ws?.correctStreak || 0) === 0 ? 'en->vi' : 'vi->en';
+  const question = generateQuizQuestion(word, allFilteredWords, direction, ws);
+  return { type: 'quiz', word, question };
+}
 
 /**
  * useLearningEngine: Core hook that decides what card to show next
@@ -42,7 +55,7 @@ export function useLearningEngine(_pinnedWordId = null) {
       if (ws?.status === 'learning') {
         // Show as quiz
         const direction = (ws.correctStreak || 0) === 0 ? 'en->vi' : 'vi->en';
-        const question = generateQuizQuestion(word, currentFilteredWords, direction);
+        const question = generateQuizQuestion(word, currentFilteredWords, direction, ws);
         return { type: 'quiz', word, question };
       }
       return { type: 'learn', word };
@@ -72,12 +85,13 @@ export function useLearningEngine(_pinnedWordId = null) {
     );
 
     if (shouldQuiz && learning.length > 0) {
-      // Pick a random learning word
-      const word = learning[Math.floor(Math.random() * learning.length)];
-      const ws = progress[word.id];
-      const direction = (ws?.correctStreak || 0) === 0 ? 'en->vi' : 'vi->en';
-      const question = generateQuizQuestion(word, currentFilteredWords, direction);
-      return { type: 'quiz', word, question };
+      const quizCard = buildPriorityQuizCard(
+        learning,
+        progress,
+        state.lastQuizzedWordId,
+        currentFilteredWords
+      );
+      if (quizCard) return quizCard;
     }
 
     // Show next unseen card
@@ -87,11 +101,13 @@ export function useLearningEngine(_pinnedWordId = null) {
 
     // All done — but still show quizzes if learning words remain
     if (learning.length > 0) {
-      const word = learning[Math.floor(Math.random() * learning.length)];
-      const ws = progress[word.id];
-      const direction = (ws?.correctStreak || 0) === 0 ? 'en->vi' : 'vi->en';
-      const question = generateQuizQuestion(word, currentFilteredWords, direction);
-      return { type: 'quiz', word, question };
+      const quizCard = buildPriorityQuizCard(
+        learning,
+        progress,
+        state.lastQuizzedWordId,
+        currentFilteredWords
+      );
+      if (quizCard) return quizCard;
     }
 
     return null; // All mastered!

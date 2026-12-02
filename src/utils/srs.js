@@ -1,3 +1,5 @@
+import { selectSmartDistractors } from './weakWords.js';
+
 // SRS (Spaced Repetition System) intervals in milliseconds
 export const SRS_MODES = {
   standard: {
@@ -43,13 +45,13 @@ export const INTERLEAVE_MODES = {
 };
 
 // Generate a quiz question for a word
-export function generateQuizQuestion(targetWord, allWords, direction) {
+export function generateQuizQuestion(targetWord, allWords, direction, wordState = null) {
   // direction: 'en->vi' (show English, answer Vietnamese) or 'vi->en'
   const isEnToVi = direction === 'en->vi';
+  const prioritizeConfusable = Boolean((wordState?.weakScore || 0) > 0 || (wordState?.wrongCount || 0) > 0);
 
-  // Get 3 random wrong options from other words
-  const others = allWords.filter(w => w.id !== targetWord.id);
-  const shuffled = others.sort(() => Math.random() - 0.5).slice(0, 3);
+  // Get 3 distractors from other words (prioritizing confusable words for weak/missed items)
+  const shuffled = selectSmartDistractors(targetWord, allWords, 3, prioritizeConfusable);
 
   const correctOption = {
     id: targetWord.id,
@@ -72,6 +74,37 @@ export function generateQuizQuestion(targetWord, allWords, direction) {
     options,
     correctId: targetWord.id,
   };
+}
+
+/**
+ * Select the highest-priority learning word to quiz next.
+ * Prioritizes lowest `reviewCount`, avoids repeating `lastQuizzedWordId`
+ * when other lowest-count candidates exist, and orders by highest `weakScore`,
+ * highest `wrongCount`, and oldest `lastReviewedAt`.
+ */
+export function selectPriorityLearningWord(learningWords, progress, lastQuizzedWordId = null) {
+  if (!learningWords || learningWords.length === 0) return null;
+
+  const safeProgress = progress || {};
+  const minCount = Math.min(...learningWords.map(w => safeProgress[w.id]?.reviewCount || 0));
+  const lowestWords = learningWords.filter(w => (safeProgress[w.id]?.reviewCount || 0) === minCount);
+
+  let candidates = lowestWords;
+  if (lastQuizzedWordId && lowestWords.length > 1) {
+    const nonRepeating = lowestWords.filter(w => w.id !== lastQuizzedWordId);
+    if (nonRepeating.length > 0) {
+      candidates = nonRepeating;
+    }
+  }
+
+  const sorted = [...candidates].sort((a, b) => {
+    const weakDiff = (safeProgress[b.id]?.weakScore || 0) - (safeProgress[a.id]?.weakScore || 0);
+    if (weakDiff !== 0) return weakDiff;
+    const wrongDiff = (safeProgress[b.id]?.wrongCount || 0) - (safeProgress[a.id]?.wrongCount || 0);
+    if (wrongDiff !== 0) return wrongDiff;
+    return (safeProgress[a.id]?.lastReviewedAt || 0) - (safeProgress[b.id]?.lastReviewedAt || 0);
+  });
+  return sorted[0];
 }
 
 // Get next SRS interval based on stage
