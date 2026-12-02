@@ -1,86 +1,74 @@
-import { Space, Tag, Typography } from 'antd';
-import {
-  BookOutlined,
-  ThunderboltOutlined,
-  CheckCircleOutlined,
-  CloseCircleOutlined,
-} from '@ant-design/icons';
+import { Tag, Typography } from 'antd';
 import { useStore } from '../store/useStore';
 
 const { Text } = Typography;
 
-export default function HistoryBar() {
+export function HistoryBar({ onSelectWord }) {
   const history = useStore(s => s.history);
 
-  const config = {
-    seen: {
-      icon: <BookOutlined />,
-      color: 'purple',
-      label: (h) => `Đã xem: ${h.word}`,
-    },
-    correct: {
-      icon: <ThunderboltOutlined />,
-      color: 'warning',
-      label: (h) => `Đúng ${h.streak}/2: ${h.word}`,
-    },
-    wrong: {
-      icon: <CloseCircleOutlined />,
-      color: 'error',
-      label: (h) => `Nhầm: ${h.word}`,
-    },
-    mastered: {
-      icon: <CheckCircleOutlined />,
-      color: 'success',
-      label: (h) => `Đã thuộc: ${h.word}`,
-    },
+  const getItemMeta = (h) => {
+    switch (h.type) {
+      case 'mastered':
+        return { dotClass: 'bento-feed-dot--success', status: 'Thành thạo' };
+      case 'correct':
+        return { dotClass: 'bento-feed-dot--quiz', status: `Đúng ${h.streak}/2` };
+      case 'wrong':
+        return { dotClass: 'bento-feed-dot--danger', status: 'Cần ôn' };
+      case 'seen':
+      default:
+        return { dotClass: 'bento-feed-dot--quiz', status: 'Đã xem' };
+    }
   };
 
-  if (history.length === 0) return null;
-
   return (
-    <div className="history-bar">
-      <Text
-        type="secondary"
-        strong
-        style={{
-          fontSize: '0.78rem',
-          whiteSpace: 'nowrap',
-          textTransform: 'uppercase',
-          letterSpacing: '0.04em',
-        }}
-      >
-        Lịch sử:
-      </Text>
-      <div className="history-items" style={{ display: 'flex', overflowX: 'auto', paddingBottom: 2 }}>
-        <Space size={8} wrap={false}>
-          {history.map((h, i) => {
-            const itemConfig = config[h.type] || {
-              icon: null,
-              color: 'default',
-              label: () => h.word,
-            };
+    <section className="bento-card" aria-label="Hoạt động gần đây">
+      <div className="bento-card-header">
+        <span className="bento-card-title">Hoạt động gần đây</span>
+        <Tag
+          style={{
+            margin: 0,
+            borderRadius: 'var(--radius-pill)',
+            fontFamily: 'var(--font-mono)',
+            fontVariantNumeric: 'tabular-nums',
+            fontSize: '0.72rem',
+            fontWeight: 600,
+            background: 'var(--bg-subtle)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          {history.length}
+        </Tag>
+      </div>
+
+      {history.length === 0 ? (
+        <Text style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+          Chưa có hoạt động nào trong phiên này.
+        </Text>
+      ) : (
+        <div className="bento-feed-list">
+          {history.map((item, idx) => {
+            const meta = getItemMeta(item);
             return (
-              <Tag
-                key={`${h.word}-${i}`}
-                icon={itemConfig.icon}
-                color={itemConfig.color}
-                style={{
-                  borderRadius: 12,
-                  padding: '2px 10px',
-                  fontSize: '0.78rem',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  margin: 0,
-                  whiteSpace: 'nowrap',
-                }}
+              <button
+                key={`${item.word}-${item.time || idx}`}
+                type="button"
+                className="bento-feed-item"
+                onClick={() => onSelectWord?.(item.word)}
+                style={{ textAlign: 'left', width: '100%' }}
               >
-                {itemConfig.label(h)}
-              </Tag>
+                <span className="bento-feed-item-main">
+                  <span className={`bento-feed-dot ${meta.dotClass}`} aria-hidden="true" />
+                  <span className="bento-feed-word">{item.word}</span>
+                </span>
+                <span className="bento-feed-status">{meta.status}</span>
+              </button>
             );
           })}
-        </Space>
-      </div>
-    </div>
+        </div>
+      )}
+    </section>
   );
 }
+
+export default HistoryBar;

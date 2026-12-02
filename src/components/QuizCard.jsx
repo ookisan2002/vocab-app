@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import {
   Card,
   Tag,
@@ -16,30 +16,36 @@ import {
   CloseCircleOutlined,
   ArrowRightOutlined,
   FieldTimeOutlined,
+  MessageOutlined,
+  WarningOutlined,
+  SwapOutlined,
 } from '@ant-design/icons';
 import { speakText } from '../utils/srs';
+import { useStore } from '../store/useStore';
 import { renderHighlightedExample } from '../utils/exampleHighlight';
+import { isRepeatedlyMissed, isWeakWord, findConfusableTip } from '../utils/weakWords';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 
-export default function QuizCard({ question, word, onAnswer, onNext }) {
-  const [selected, setSelected] = useState(null);
-  const [answered, setAnswered] = useState(false);
+export function QuizCard({ question, word, onAnswer, onNext }) {
+  const [answerState, setAnswerState] = useState({ question: null, selected: null });
+  const wordState = useStore(s => s.progress[word?.id]);
+  const getAllWords = useStore(s => s.getAllWords);
+  const confusableTip = useMemo(
+    () => (word ? findConfusableTip(word, getAllWords()) : null),
+    [word, getAllWords]
+  );
 
-  useEffect(() => {
-    setSelected(null);
-    setAnswered(false);
-  }, [question]);
+  const answered = answerState.question === question && answerState.selected !== null;
+  const selected = answerState.question === question ? answerState.selected : null;
 
   const handleSelect = (opt) => {
     if (answered) return;
-    setSelected(opt);
-    setAnswered(true);
+    setAnswerState({ question, selected: opt });
     const correct = opt.correct;
     if (correct) {
-      speakText(word.word);
+      speakText(word.word, 'en-US');
     }
-    // Update store state immediately
     onAnswer(correct);
   };
 
@@ -49,34 +55,69 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
   return (
     <Card
       className="card quiz-card"
-      style={{
-        borderRadius: 16,
-        background: 'linear-gradient(135deg, #2a200a 0%, #1f1500 100%)',
-        border: '1px solid rgba(245, 166, 35, 0.35)',
-        boxShadow: '0 8px 32px rgba(0, 0, 0, 0.45)',
-      }}
-      styles={{ body: { padding: '24px' } }}
+      styles={{ body: { padding: '26px' } }}
     >
-      {/* Header row: Badge, Direction and Step Progress */}
-      <Flex justify="space-between" align="center" style={{ marginBottom: 12 }}>
-        <Space size={8}>
+      {/* Header row: Badge, Counter, Direction and Step Progress */}
+      <Flex justify="space-between" align="center" gap={8} style={{ marginBottom: 16 }}>
+        <Space size={8} wrap>
           <Tag
-            color="warning"
             icon={<FieldTimeOutlined />}
+            className="card-badge"
             style={{
-              padding: '4px 12px',
-              borderRadius: 20,
-              fontSize: '0.8rem',
+              padding: '3px 10px',
+              borderRadius: 'var(--radius-pill)',
+              fontSize: '0.76rem',
               fontWeight: 700,
               margin: 0,
+              background: 'var(--quiz-tint)',
+              borderColor: 'var(--quiz-border)',
+              color: 'var(--quiz-accent)',
             }}
           >
-            🎯 Kiểm tra {isEnToVi ? '1/2' : '2/2'}
+            Kiểm tra {isEnToVi ? '1/2' : '2/2'}
           </Tag>
+          <Tooltip title="Tăng +1 mỗi khi hoàn thành 2 lần kiểm tra. Hệ thống luôn ưu tiên kiểm tra từ có bộ đếm thấp.">
+            <Tag
+              style={{
+                padding: '3px 10px',
+                borderRadius: 'var(--radius-pill)',
+                fontFamily: 'var(--font-mono)',
+                fontVariantNumeric: 'tabular-nums',
+                fontSize: '0.74rem',
+                fontWeight: 600,
+                margin: 0,
+                cursor: 'help',
+                background: 'var(--info-tint)',
+                borderColor: 'var(--info-border)',
+                color: 'var(--info)',
+              }}
+            >
+              Bộ đếm: {wordState?.reviewCount || 0}
+            </Tag>
+          </Tooltip>
+          {isRepeatedlyMissed(wordState) && (
+            <Tag
+              icon={<WarningOutlined />}
+              style={{
+                padding: '3px 10px',
+                borderRadius: 'var(--radius-pill)',
+                fontFamily: 'var(--font-mono)',
+                fontVariantNumeric: 'tabular-nums',
+                fontSize: '0.74rem',
+                fontWeight: 600,
+                margin: 0,
+                background: 'var(--danger-tint)',
+                borderColor: 'var(--danger-border)',
+                color: 'var(--danger)',
+              }}
+            >
+              Hay nhầm ({wordState.wrongCount})
+            </Tag>
+          )}
           <Text
             style={{
-              fontSize: '0.8rem',
-              color: '#f5a623',
+              fontSize: '0.76rem',
+              color: 'var(--quiz-accent)',
               fontWeight: 600,
               textTransform: 'uppercase',
               letterSpacing: '0.04em',
@@ -86,13 +127,13 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
           </Text>
         </Space>
 
-        <div style={{ width: 60 }}>
+        <div style={{ width: 64, flexShrink: 0 }}>
           <Progress
             percent={isEnToVi ? 50 : 100}
             size="small"
             showInfo={false}
-            strokeColor="#f5a623"
-            trailColor="rgba(255, 255, 255, 0.1)"
+            strokeColor="var(--quiz-accent)"
+            railColor="var(--border-strong)"
           />
         </div>
       </Flex>
@@ -101,30 +142,32 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
       <div
         className="quiz-prompt"
         style={{
-          marginBottom: 20,
+          marginBottom: 22,
           userSelect: 'text',
         }}
       >
         <Flex align="center" gap={12} wrap="wrap">
-          <Title
-            level={2}
+          <h2
+            className="study-headword"
             style={{
               margin: 0,
-              color: '#ffffff',
-              fontWeight: 800,
-              fontSize: '2rem',
-              letterSpacing: '-0.01em',
+              fontSize: isEnToVi ? 'clamp(1.85rem, 3.6vw, 2.4rem)' : 'clamp(1.45rem, 3vw, 1.95rem)',
+              fontFamily: isEnToVi ? 'var(--font-serif)' : 'var(--font-display)',
             }}
           >
             {question.prompt}
-          </Title>
+          </h2>
+          {isEnToVi && word?.phonetic && (
+            <span className="ipa-text">{word.phonetic}</span>
+          )}
           {isEnToVi && (
             <Tooltip title="Phát âm">
               <Button
                 type="text"
                 shape="circle"
-                icon={<SoundOutlined style={{ fontSize: '1.25rem', color: '#f5a623' }} />}
-                onClick={() => speakText(question.prompt)}
+                className="btn-speak"
+                icon={<SoundOutlined style={{ fontSize: '1.2rem', color: 'var(--quiz-accent)' }} />}
+                onClick={() => speakText(question.prompt, 'en-US')}
                 aria-label="Phát âm"
               />
             </Tooltip>
@@ -133,92 +176,40 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
       </div>
 
       {/* 4 Quiz Options */}
-      <Flex vertical gap={10} style={{ marginBottom: 20 }} className="quiz-options">
-        {question.options.map((opt, i) => {
-          let btnStyle = {
-            height: 'auto',
-            minHeight: 50,
-            padding: '12px 16px',
-            borderRadius: 12,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontSize: '0.96rem',
-            textAlign: 'left',
-            whiteSpace: 'normal',
-            transition: 'all 0.2s',
-          };
-
+      <div className="quiz-options-bento" style={{ marginBottom: 20 }}>
+        {question.options.map((opt, idx) => {
+          let optionClass = 'quiz-option';
           let icon = null;
 
           if (answered) {
             if (opt.correct) {
-              btnStyle = {
-                ...btnStyle,
-                background: 'rgba(46, 213, 115, 0.2)',
-                borderColor: '#2ed573',
-                color: '#2ed573',
-                fontWeight: 600,
-              };
-              icon = <CheckCircleOutlined style={{ fontSize: '1.2rem', color: '#2ed573' }} />;
+              optionClass += ' quiz-option--correct';
+              icon = <CheckCircleOutlined style={{ fontSize: '1.1rem', color: 'var(--success)', flexShrink: 0 }} />;
             } else if (selected === opt) {
-              btnStyle = {
-                ...btnStyle,
-                background: 'rgba(255, 71, 87, 0.2)',
-                borderColor: '#ff4757',
-                color: '#ff4757',
-                fontWeight: 600,
-              };
-              icon = <CloseCircleOutlined style={{ fontSize: '1.2rem', color: '#ff4757' }} />;
+              optionClass += ' quiz-option--wrong';
+              icon = <CloseCircleOutlined style={{ fontSize: '1.1rem', color: 'var(--danger)', flexShrink: 0 }} />;
             } else {
-              btnStyle = {
-                ...btnStyle,
-                opacity: 0.45,
-              };
+              optionClass += ' quiz-option--dim';
             }
-          } else {
-            btnStyle = {
-              ...btnStyle,
-              background: 'rgba(255, 255, 255, 0.04)',
-              borderColor: 'rgba(255, 255, 255, 0.12)',
-              color: '#e8eaf6',
-            };
           }
 
           return (
-            <Button
+            <button
+              type="button"
               key={opt.id}
-              className="quiz-option"
+              className={optionClass}
               onClick={() => handleSelect(opt)}
               disabled={answered}
-              style={btnStyle}
-              block
             >
-              <Flex align="center" gap={12} style={{ width: '100%' }}>
-                <span
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: '50%',
-                    background: answered && opt.correct ? '#2ed573' : (answered && selected === opt ? '#ff4757' : 'rgba(255, 255, 255, 0.1)'),
-                    color: answered && (opt.correct || selected === opt) ? '#000000' : '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '0.8rem',
-                    fontWeight: 700,
-                    flexShrink: 0,
-                  }}
-                >
-                  {i + 1}
-                </span>
-                <span style={{ flex: 1, wordBreak: 'break-word' }}>{opt.text}</span>
+              <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>{opt.text}</span>
+              <Flex align="center" gap={8} style={{ flexShrink: 0 }}>
                 {icon}
+                <span className="keycap">{idx + 1}</span>
               </Flex>
-            </Button>
+            </button>
           );
         })}
-      </Flex>
+      </div>
 
       {/* Answer feedback alert */}
       {answered && (
@@ -226,21 +217,27 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
           type={selected?.correct ? 'success' : 'error'}
           showIcon
           style={{
-            borderRadius: 12,
+            borderRadius: 'var(--radius-md)',
             borderWidth: 1,
-            marginBottom: 8,
+            marginBottom: 4,
           }}
           title={
             <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
-              <Text strong style={{ fontSize: '1.05rem', color: selected?.correct ? '#2ed573' : '#ff4757' }}>
+              <Text
+                strong
+                style={{
+                  fontSize: '1rem',
+                  color: selected?.correct ? 'var(--success)' : 'var(--danger)',
+                }}
+              >
                 {selected?.correct ? 'Chính xác! Làm tốt lắm.' : 'Chưa chính xác!'}
               </Text>
               <Button
                 size="small"
                 icon={<SoundOutlined />}
-                onClick={() => speakText(word.word)}
+                onClick={() => speakText(word.word, 'en-US')}
                 style={{
-                  borderRadius: 8,
+                  borderRadius: 'var(--radius-sm)',
                   fontSize: '0.78rem',
                 }}
               >
@@ -253,16 +250,16 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
               {!selected?.correct && (
                 <div
                   style={{
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    background: 'rgba(255, 71, 87, 0.1)',
-                    border: '1px solid rgba(255, 71, 87, 0.25)',
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--danger-tint)',
+                    border: '1px solid var(--danger-border)',
                   }}
                 >
-                  <Text style={{ fontSize: '0.82rem', color: '#ff8585', display: 'block' }}>
+                  <Text style={{ fontSize: '0.8rem', color: 'var(--danger)', display: 'block' }}>
                     Đáp án đúng là:
                   </Text>
-                  <Text strong style={{ fontSize: '1.1rem', color: '#ffb8b8' }}>
+                  <Text strong style={{ fontSize: '1.02rem', color: 'var(--text-primary)' }}>
                     {correctOption?.text}
                   </Text>
                 </div>
@@ -270,15 +267,31 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
 
               {/* Meanings */}
               <Flex vertical gap={4}>
-                <Text style={{ fontSize: '0.88rem' }}>
-                  <Text type="secondary" strong style={{ textTransform: 'uppercase', fontSize: '0.75rem', marginRight: 6 }}>
+                <Text style={{ fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                  <Text
+                    strong
+                    style={{
+                      textTransform: 'uppercase',
+                      fontSize: '0.74rem',
+                      marginRight: 6,
+                      color: 'var(--text-muted)',
+                    }}
+                  >
                     Nghĩa:
                   </Text>
-                  <Text strong>{word.vi}</Text>
+                  <Text strong style={{ color: 'var(--text-primary)' }}>{word.vi}</Text>
                 </Text>
                 {word.en && (
-                  <Text style={{ fontSize: '0.88rem' }}>
-                    <Text type="secondary" strong style={{ textTransform: 'uppercase', fontSize: '0.75rem', marginRight: 6 }}>
+                  <Text style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+                    <Text
+                      strong
+                      style={{
+                        textTransform: 'uppercase',
+                        fontSize: '0.74rem',
+                        marginRight: 6,
+                        color: 'var(--text-muted)',
+                      }}
+                    >
                       Definition:
                     </Text>
                     <span>{word.en}</span>
@@ -288,24 +301,28 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
 
               {/* Example */}
               {word.example && (
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 8,
-                    background: 'rgba(0, 0, 0, 0.25)',
-                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                  }}
-                >
+                <div className="feedback-example">
                   <Flex justify="space-between" align="center" style={{ marginBottom: 6 }}>
-                    <Text type="secondary" style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase' }}>
-                      💬 Câu ví dụ:
-                    </Text>
+                    <Space size={6}>
+                      <MessageOutlined style={{ color: 'var(--brand-accent)', fontSize: '0.82rem' }} />
+                      <Text
+                        style={{
+                          fontSize: '0.74rem',
+                          fontWeight: 600,
+                          textTransform: 'uppercase',
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        Câu ví dụ
+                      </Text>
+                    </Space>
                     <Button
                       size="small"
+                      className="btn-speak-example"
                       icon={<SoundOutlined />}
-                      onClick={() => speakText(word.example)}
+                      onClick={() => speakText(word.example, 'en-US')}
                       style={{
-                        borderRadius: 12,
+                        borderRadius: 'var(--radius-pill)',
                         fontSize: '0.72rem',
                         height: 24,
                         padding: '0 8px',
@@ -315,16 +332,33 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
                     </Button>
                   </Flex>
 
-                  <div style={{ fontSize: '0.92rem', fontStyle: 'italic', color: '#ffffff', lineHeight: 1.5 }}>
-                    "{renderHighlightedExample(word.example, word.word)}"
+                  <div style={{ fontSize: '0.92rem', fontStyle: 'italic', color: 'var(--text-primary)', lineHeight: 1.55 }}>
+                    &ldquo;{renderHighlightedExample(word.example, word.word)}&rdquo;
                   </div>
 
                   {word.exampleVi && (
-                    <Flex align="start" gap={6} style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed rgba(255, 255, 255, 0.1)' }}>
-                      <Tag color="cyan" style={{ margin: 0, fontSize: '0.68rem', fontWeight: 600 }}>
+                    <Flex
+                      align="start"
+                      gap={6}
+                      style={{
+                        marginTop: 8,
+                        paddingTop: 6,
+                        borderTop: '1px dashed var(--border-subtle)',
+                      }}
+                    >
+                      <Tag
+                        style={{
+                          margin: 0,
+                          fontSize: '0.68rem',
+                          fontWeight: 600,
+                          background: 'var(--info-tint)',
+                          borderColor: 'var(--info-border)',
+                          color: 'var(--info)',
+                        }}
+                      >
                         Dịch
                       </Tag>
-                      <Text type="secondary" style={{ fontSize: '0.84rem' }}>
+                      <Text style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
                         {word.exampleVi}
                       </Text>
                     </Flex>
@@ -332,9 +366,31 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
                 </div>
               )}
 
+              {confusableTip && (!selected?.correct || isWeakWord(wordState) || confusableTip.type === 'toeic') && (
+                <div
+                  className="study-inset"
+                  style={{
+                    padding: '8px 12px',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    fontSize: '0.84rem',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <SwapOutlined style={{ color: 'var(--quiz-accent)', marginTop: 3, flexShrink: 0 }} />
+                  <span>
+                    <Text strong style={{ fontSize: '0.82rem', color: 'var(--text-primary)' }}>
+                      Phân biệt dễ nhầm:{' '}
+                    </Text>
+                    {confusableTip.tip}
+                  </span>
+                </div>
+              )}
+
               {!selected?.correct && (
-                <Paragraph type="secondary" style={{ margin: 0, fontSize: '0.78rem', fontStyle: 'italic' }}>
-                  Streak đặt lại về 0/2 — hệ thống sẽ sớm hỏi lại từ này!
+                <Paragraph style={{ margin: 0, fontSize: '0.8rem', fontStyle: 'italic', color: 'var(--text-muted)' }}>
+                  Streak đặt lại về 0/2 — từ được tăng ưu tiên hỏi lại trong lượt Bộ đếm hiện tại!
                 </Paragraph>
               )}
 
@@ -348,19 +404,14 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
                   block
                   icon={<ArrowRightOutlined />}
                   style={{
-                    height: 48,
-                    fontWeight: 700,
-                    fontSize: '1rem',
-                    boxShadow: '0 4px 16px rgba(124, 106, 247, 0.4)',
+                    height: 44,
+                    fontWeight: 600,
+                    fontSize: '0.96rem',
+                    borderRadius: 'var(--radius-md)',
                   }}
                 >
-                  Tiếp tục câu tiếp theo ➔
+                  Tiếp theo
                 </Button>
-                <div style={{ textAlign: 'center', marginTop: 6 }}>
-                  <Text type="secondary" style={{ fontSize: '0.75rem' }}>
-                    (hoặc nhấn phím Enter / Phím cách)
-                  </Text>
-                </div>
               </div>
             </Flex>
           }
@@ -369,3 +420,5 @@ export default function QuizCard({ question, word, onAnswer, onNext }) {
     </Card>
   );
 }
+
+export default QuizCard;

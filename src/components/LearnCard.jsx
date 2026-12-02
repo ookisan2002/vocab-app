@@ -1,6 +1,5 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
-  Card,
   Tag,
   Typography,
   Button,
@@ -11,319 +10,411 @@ import {
 import {
   SoundOutlined,
   EditOutlined,
-  EyeOutlined,
   BookOutlined,
+  MessageOutlined,
+  BulbOutlined,
+  CheckOutlined,
+  UndoOutlined,
+  WarningOutlined,
+  SwapOutlined,
 } from '@ant-design/icons';
 import { speakText } from '../utils/srs';
 import { useStore } from '../store/useStore';
 import { renderHighlightedExample } from '../utils/exampleHighlight';
+import { isRepeatedlyMissed, isWeakWord, findConfusableTip } from '../utils/weakWords';
 
 // Re-export for backward compatibility and test access
 export { renderHighlightedExample, getSearchRegex } from '../utils/exampleHighlight';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 
-export default function LearnCard({ word, onUnderstood, onMastered, onEditWord }) {
+export function LearnCard({ word, onUnderstood, onMastered, onEditWord }) {
   const showMeaningFirst = useStore(s => s.showMeaningFirst);
-  const [flipped, setFlipped] = useState(showMeaningFirst);
+  const wordState = useStore(s => s.progress[word?.id]);
+  const getAllWords = useStore(s => s.getAllWords);
+  const reviewCount = wordState?.reviewCount || 0;
+  const [flipped, setFlipped] = useState(false);
+  const confusableTip = useMemo(
+    () => (word ? findConfusableTip(word, getAllWords()) : null),
+    [word, getAllWords]
+  );
 
-  const handleFlip = () => {
+  const handleFrontClick = () => {
     const selection = window.getSelection()?.toString();
     if (selection && selection.trim().length > 0) return;
-
-    if (!flipped) {
-      setFlipped(true);
-      speakText(word.word);
-    } else {
-      speakText(word.word);
-    }
+    setFlipped(true);
+    speakText(word.word, 'en-US');
   };
 
   return (
-    <Card
-      className="card learn-card"
-      style={{
-        borderRadius: 16,
-        background: 'linear-gradient(135deg, #1e1b38 0%, #16132e 100%)',
-        border: '1px solid rgba(124, 106, 247, 0.35)',
-        boxShadow: '0 8px 32px rgba(0, 0, 0, 0.45)',
-      }}
-      styles={{ body: { padding: '24px' } }}
-    >
-      {/* Header row: Badge, Topic & Edit button */}
-      <Flex justify="space-between" align="center" style={{ marginBottom: 12 }}>
-        <Space size={8}>
-          <Tag
-            color="purple"
-            icon={<BookOutlined />}
-            style={{
-              padding: '4px 12px',
-              borderRadius: 20,
-              fontSize: '0.8rem',
-              fontWeight: 700,
-              margin: 0,
-            }}
+    <div className="deck-stack-wrap">
+      <div className="flip-card-perspective">
+        <div className={`flip-card-inner${flipped ? ' is-flipped' : ''}`}>
+          {/* Front Face */}
+          <div
+            className="flip-card-face flip-card-face--front flip-card-front"
+            onClick={handleFrontClick}
           >
-            Từ mới
-          </Tag>
-          <Text
-            type="secondary"
-            style={{
-              fontSize: '0.8rem',
-              textTransform: 'uppercase',
-              letterSpacing: '0.06em',
-            }}
-          >
-            {word.topic}
-          </Text>
-        </Space>
+            {/* Top row */}
+            <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+              <Space size={8} wrap>
+                <Tag
+                  icon={<BookOutlined />}
+                  className="card-badge"
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: 'var(--radius-pill)',
+                    fontSize: '0.74rem',
+                    fontWeight: 700,
+                    letterSpacing: '0.04em',
+                    margin: 0,
+                    background: 'var(--learn-tint)',
+                    borderColor: 'var(--learn-border)',
+                    color: 'var(--learn-accent)',
+                  }}
+                >
+                  TỪ VỰNG
+                </Tag>
+                <Tag
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: 'var(--radius-pill)',
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    margin: 0,
+                    background: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {word.topic}
+                </Tag>
+                <Tag
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: 'var(--radius-pill)',
+                    fontFamily: 'var(--font-mono)',
+                    fontVariantNumeric: 'tabular-nums',
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    margin: 0,
+                    background: 'var(--info-tint)',
+                    borderColor: 'var(--info-border)',
+                    color: 'var(--info)',
+                  }}
+                >
+                  Bộ đếm: {reviewCount}
+                </Tag>
+                {isRepeatedlyMissed(wordState) && (
+                  <Tag
+                    icon={<WarningOutlined />}
+                    style={{
+                      padding: '3px 10px',
+                      borderRadius: 'var(--radius-pill)',
+                      fontFamily: 'var(--font-mono)',
+                      fontVariantNumeric: 'tabular-nums',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      margin: 0,
+                      background: 'var(--danger-tint)',
+                      borderColor: 'var(--danger-border)',
+                      color: 'var(--danger)',
+                    }}
+                  >
+                    Hay nhầm ({wordState.wrongCount})
+                  </Tag>
+                )}
+              </Space>
 
-        <Tooltip title="Chỉnh sửa từ vựng này">
-          <Button
-            size="small"
-            icon={<EditOutlined />}
-            onClick={(e) => {
-              e.stopPropagation();
-              onEditWord?.(word);
-            }}
-            style={{
-              background: 'rgba(255, 255, 255, 0.06)',
-              borderColor: 'rgba(255, 255, 255, 0.15)',
-              color: '#9fa8c7',
-              borderRadius: 8,
-              fontSize: '0.78rem',
-            }}
-          >
-            Sửa từ
-          </Button>
-        </Tooltip>
-      </Flex>
+              <Tooltip title="Chỉnh sửa từ vựng này">
+                <Button
+                  size="small"
+                  className="btn-edit-card"
+                  icon={<EditOutlined />}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEditWord?.(word);
+                  }}
+                  style={{
+                    borderRadius: 'var(--radius-sm)',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  Sửa từ
+                </Button>
+              </Tooltip>
+            </Flex>
 
-      {/* Word and Pronounce action */}
-      <div
-        className="card-word"
-        onClick={handleFlip}
-        style={{
-          cursor: 'pointer',
-          marginBottom: 18,
-          userSelect: 'text',
-        }}
-      >
-        <Flex align="center" gap={12} wrap="wrap">
-          <Title
-            level={2}
-            style={{
-              margin: 0,
-              color: '#ffffff',
-              fontWeight: 800,
-              fontSize: '2.2rem',
-              letterSpacing: '-0.01em',
-            }}
-          >
-            {word.word}
-          </Title>
-          <Tooltip title="Phát âm">
-            <Button
-              type="text"
-              shape="circle"
-              icon={<SoundOutlined style={{ fontSize: '1.25rem', color: '#a89af5' }} />}
+            {/* Center headword / meaning */}
+            <Flex
+              vertical
+              align="center"
+              justify="center"
+              gap={12}
+              style={{ textAlign: 'center', padding: '14px 8px' }}
+            >
+              {!showMeaningFirst ? (
+                <>
+                  <h1
+                    className="study-headword"
+                    style={{ fontSize: 'clamp(2.25rem, 4.5vw, 3.1rem)', margin: 0 }}
+                  >
+                    {word.word}
+                  </h1>
+                  {word.phonetic && (
+                    <span className="ipa-text">{word.phonetic}</span>
+                  )}
+                  <Button
+                    className="btn-speak"
+                    icon={<SoundOutlined />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      speakText(word.word, 'en-US');
+                    }}
+                    style={{
+                      borderRadius: 'var(--radius-pill)',
+                      marginTop: 4,
+                    }}
+                  >
+                    Nghe phát âm
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <h1
+                    className="study-headword"
+                    style={{ fontSize: 'clamp(1.85rem, 4vw, 2.55rem)', margin: 0 }}
+                  >
+                    {word.vi}
+                  </h1>
+                  {word.en && (
+                    <Text
+                      style={{
+                        fontSize: '0.95rem',
+                        color: 'var(--text-muted)',
+                        maxWidth: 460,
+                      }}
+                    >
+                      {word.en}
+                    </Text>
+                  )}
+                </>
+              )}
+            </Flex>
+
+            {/* Footer flip button */}
+            <button
+              type="button"
+              className="card-flip-hint btn-flip-front"
               onClick={(e) => {
                 e.stopPropagation();
-                speakText(word.word);
+                setFlipped(true);
+                speakText(word.word, 'en-US');
               }}
-              aria-label="Phát âm"
-            />
-          </Tooltip>
-        </Flex>
-      </div>
-
-      {/* Card Content: Either Flip Hint or Full Details */}
-      {!flipped && !showMeaningFirst ? (
-        <div
-          className="card-flip-hint"
-          onClick={handleFlip}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 12,
-            padding: '36px 20px',
-            border: '2px dashed rgba(124, 106, 247, 0.35)',
-            borderRadius: 12,
-            color: '#a89af5',
-            cursor: 'pointer',
-            fontSize: '1rem',
-            margin: '20px 0',
-            background: 'rgba(124, 106, 247, 0.04)',
-            userSelect: 'none',
-          }}
-        >
-          <EyeOutlined style={{ fontSize: '1.5rem' }} />
-          <Text strong style={{ color: '#a89af5', fontSize: '1rem' }}>
-            Bấm để xem nghĩa từ
-          </Text>
-        </div>
-      ) : (
-        <Flex vertical gap={16} style={{ marginBottom: 24, userSelect: 'text' }}>
-          {/* Vietnamese meaning */}
-          <div
-            style={{
-              padding: '12px 16px',
-              borderRadius: 10,
-              background: 'rgba(255, 255, 255, 0.03)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-            }}
-          >
-            <Text
-              style={{
-                fontSize: '0.75rem',
-                color: '#9fa8c7',
-                fontWeight: 600,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                display: 'block',
-                marginBottom: 4,
-              }}
+              style={{ width: '100%', fontFamily: 'inherit' }}
             >
-              Nghĩa tiếng Việt
-            </Text>
-            <Text strong style={{ fontSize: '1.3rem', color: '#2ed573' }}>
-              {word.vi}
-            </Text>
+              Lật thẻ để xem nghĩa, phiên âm &amp; ví dụ TOEIC [Space]
+            </button>
           </div>
 
-          {/* English definition */}
-          {word.en && (
-            <div
-              style={{
-                padding: '12px 16px',
-                borderRadius: 10,
-                background: 'rgba(255, 255, 255, 0.03)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: '0.75rem',
-                  color: '#9fa8c7',
-                  fontWeight: 600,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                  display: 'block',
-                  marginBottom: 4,
-                }}
-              >
-                English Definition
-              </Text>
-              <Paragraph style={{ margin: 0, fontSize: '0.98rem', color: '#e8eaf6' }}>
-                {word.en}
-              </Paragraph>
-            </div>
-          )}
+          {/* Back Face */}
+          <div className="flip-card-face flip-card-face--back flip-card-back">
+            {/* Top bar */}
+            <Flex justify="space-between" align="center" wrap="wrap" gap={8} style={{ marginBottom: 14 }}>
+              <Flex align="center" gap={10} wrap="wrap" style={{ minWidth: 0 }}>
+                <span className="study-headword" style={{ fontSize: '1.35rem' }}>
+                  {word.word}
+                </span>
+                {word.phonetic && (
+                  <span className="ipa-text">{word.phonetic}</span>
+                )}
+                <Tooltip title="Nghe phát âm">
+                  <Button
+                    type="text"
+                    size="small"
+                    shape="circle"
+                    className="btn-speak"
+                    icon={<SoundOutlined style={{ color: 'var(--learn-accent)' }} />}
+                    onClick={() => speakText(word.word, 'en-US')}
+                    aria-label="Nghe phát âm"
+                  />
+                </Tooltip>
+              </Flex>
 
-          {/* Example sentence with highlight & translation */}
-          {word.example && (
-            <div
-              style={{
-                padding: '14px 16px',
-                borderRadius: 10,
-                background: 'rgba(124, 106, 247, 0.08)',
-                border: '1px solid rgba(124, 106, 247, 0.25)',
-              }}
-            >
-              <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
+              <Space size={6}>
+                <Button
+                  size="small"
+                  icon={<UndoOutlined />}
+                  onClick={() => setFlipped(false)}
+                  style={{ borderRadius: 'var(--radius-sm)', fontSize: '0.78rem' }}
+                >
+                  Lật lại
+                </Button>
+                <Tooltip title="Chỉnh sửa từ vựng này">
+                  <Button
+                    size="small"
+                    className="btn-edit-card"
+                    icon={<EditOutlined />}
+                    onClick={() => onEditWord?.(word)}
+                    style={{ borderRadius: 'var(--radius-sm)', fontSize: '0.78rem' }}
+                  >
+                    Sửa từ
+                  </Button>
+                </Tooltip>
+              </Space>
+            </Flex>
+
+            {/* Body: Meanings + Example */}
+            <Flex vertical gap={12} style={{ marginBottom: 18, userSelect: 'text' }}>
+              <div className="study-inset">
                 <Text
                   style={{
-                    fontSize: '0.75rem',
-                    color: '#a89af5',
+                    fontSize: '0.72rem',
+                    color: 'var(--text-muted)',
                     fontWeight: 600,
                     textTransform: 'uppercase',
                     letterSpacing: '0.05em',
+                    display: 'block',
+                    marginBottom: 4,
                   }}
                 >
-                  💬 Câu ví dụ (Example)
+                  Nghĩa &amp; Định nghĩa
                 </Text>
-                <Button
-                  size="small"
-                  icon={<SoundOutlined />}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    speakText(word.example);
-                  }}
-                  style={{
-                    borderRadius: 16,
-                    fontSize: '0.75rem',
-                    background: 'rgba(124, 106, 247, 0.16)',
-                    borderColor: 'rgba(124, 106, 247, 0.35)',
-                    color: '#c4beff',
-                  }}
-                >
-                  Nghe câu
-                </Button>
-              </Flex>
-
-              <div style={{ fontSize: '0.96rem', fontStyle: 'italic', color: '#ffffff', lineHeight: 1.6 }}>
-                "{renderHighlightedExample(word.example, word.word)}"
+                <Text strong style={{ fontSize: '1.15rem', color: 'var(--brand-accent)', display: 'block' }}>
+                  {word.vi}
+                </Text>
+                {word.en && (
+                  <Paragraph style={{ margin: '6px 0 0', fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
+                    {word.en}
+                  </Paragraph>
+                )}
               </div>
 
-              {word.exampleVi && (
-                <Flex
-                  align="start"
-                  gap={8}
+              {word.example && (
+                <div className="card-example">
+                  <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
+                    <Space size={6}>
+                      <MessageOutlined style={{ color: 'var(--learn-accent)', fontSize: '0.85rem' }} />
+                      <Text
+                        style={{
+                          fontSize: '0.72rem',
+                          color: 'var(--learn-accent)',
+                          fontWeight: 600,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.05em',
+                        }}
+                      >
+                        Câu ví dụ TOEIC
+                      </Text>
+                    </Space>
+                    <Button
+                      size="small"
+                      className="btn-speak-example"
+                      icon={<SoundOutlined />}
+                      onClick={() => speakText(word.example, 'en-US')}
+                      style={{
+                        borderRadius: 'var(--radius-pill)',
+                        fontSize: '0.75rem',
+                        borderColor: 'var(--learn-border)',
+                        color: 'var(--learn-accent)',
+                      }}
+                    >
+                      Nghe câu
+                    </Button>
+                  </Flex>
+
+                  <div style={{ fontSize: '0.95rem', fontStyle: 'italic', color: 'var(--text-primary)', lineHeight: 1.6 }}>
+                    &ldquo;{renderHighlightedExample(word.example, word.word)}&rdquo;
+                  </div>
+
+                  {word.exampleVi && (
+                    <Flex
+                      align="start"
+                      gap={8}
+                      style={{
+                        marginTop: 10,
+                        paddingTop: 8,
+                        borderTop: '1px dashed var(--learn-border)',
+                      }}
+                    >
+                      <Tag
+                        style={{
+                          margin: 0,
+                          fontSize: '0.7rem',
+                          fontWeight: 600,
+                          background: 'var(--info-tint)',
+                          borderColor: 'var(--info-border)',
+                          color: 'var(--info)',
+                        }}
+                      >
+                        Dịch
+                      </Tag>
+                      <Text style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+                        {word.exampleVi}
+                      </Text>
+                    </Flex>
+                  )}
+                </div>
+              )}
+
+              {confusableTip && (isWeakWord(wordState) || confusableTip.type === 'toeic') && (
+                <div
+                  className="study-inset"
                   style={{
-                    marginTop: 8,
-                    paddingTop: 8,
-                    borderTop: '1px dashed rgba(255, 255, 255, 0.1)',
+                    padding: '8px 12px',
+                    fontSize: '0.82rem',
+                    color: 'var(--text-secondary)',
+                    lineHeight: 1.45,
                   }}
                 >
-                  <Tag color="cyan" style={{ margin: 0, fontSize: '0.7rem', fontWeight: 600 }}>
-                    Dịch
-                  </Tag>
-                  <Text type="secondary" style={{ fontSize: '0.88rem' }}>
-                    {word.exampleVi}
+                  <SwapOutlined style={{ color: 'var(--learn-accent)', marginRight: 6 }} />
+                  <Text strong style={{ fontSize: '0.8rem', color: 'var(--text-primary)' }}>
+                    Phân biệt:{' '}
                   </Text>
-                </Flex>
+                  {confusableTip.tip}
+                </div>
               )}
-            </div>
-          )}
-        </Flex>
-      )}
+            </Flex>
 
-      {/* Action Buttons */}
-      {(flipped || showMeaningFirst) && (
-        <Flex vertical gap={12}>
-          <Button
-            type="primary"
-            size="large"
-            block
-            onClick={onUnderstood}
-            style={{
-              height: 48,
-              fontSize: '1rem',
-              fontWeight: 600,
-              boxShadow: '0 4px 16px rgba(124, 106, 247, 0.35)',
-            }}
-          >
-            💡 Đã hiểu nghĩa • Tiếp tục
-          </Button>
-
-          <Button
-            size="large"
-            block
-            onClick={onMastered}
-            style={{
-              height: 44,
-              fontSize: '0.95rem',
-              fontWeight: 600,
-              background: 'rgba(46, 213, 115, 0.12)',
-              borderColor: '#2ed573',
-              color: '#2ed573',
-            }}
-          >
-            ✅ Đã thuộc từ này
-          </Button>
-        </Flex>
-      )}
-    </Card>
+            {/* Bottom actions */}
+            <Flex gap={10} wrap="wrap" className="card-actions">
+              <Button
+                className="btn-understood"
+                type="primary"
+                size="large"
+                icon={<BulbOutlined />}
+                onClick={onUnderstood}
+                style={{
+                  flex: 1,
+                  minWidth: 180,
+                  height: 44,
+                  fontWeight: 600,
+                  borderRadius: 'var(--radius-md)',
+                }}
+              >
+                Đã hiểu — Tiếp theo
+              </Button>
+              <Button
+                size="large"
+                icon={<CheckOutlined />}
+                onClick={onMastered}
+                style={{
+                  height: 44,
+                  fontWeight: 600,
+                  borderRadius: 'var(--radius-md)',
+                  background: 'var(--success-tint)',
+                  borderColor: 'var(--success-border)',
+                  color: 'var(--success)',
+                }}
+              >
+                Đánh dấu đã thuộc
+              </Button>
+            </Flex>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
+
+export default LearnCard;
