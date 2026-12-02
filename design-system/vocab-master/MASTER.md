@@ -52,6 +52,7 @@ VocabMaster Bento Studio 2.0 is a focused TOEIC & workplace vocabulary training 
 | `--text-muted` | `#626875` | Metadata, timestamps, hints (WCAG AA) |
 | `--brand-primary` | `#0F766E` | Primary CTA fill, focus rings, active controls |
 | `--brand-accent` | `#0D9488` | Interactive hover / secondary teal |
+| `--brand-fg` | `#0F766E` / `#2DD4BF` (dark) | High-contrast teal foreground for pills, tags & inline accents across both themes |
 | `--brand-tint` | `rgba(15, 118, 110, 0.08)` | Subtle teal fill for badges & active pills |
 | `--brand-border` | `rgba(15, 118, 110, 0.28)` | Teal border for subtle chips & calls |
 | `--learn-accent` | `#0F766E` | Learn card accent & badges |
@@ -89,6 +90,7 @@ VocabMaster Bento Studio 2.0 is a focused TOEIC & workplace vocabulary training 
 | `--text-muted` | `#8B929E` | Metadata, timestamps, hints |
 | `--brand-primary` | `#0F766E` | Primary CTA fill |
 | `--brand-accent` | `#2DD4BF` | High-contrast teal accent text & links |
+| `--brand-fg` | `#2DD4BF` | High-contrast teal foreground for pills & tags |
 | `--brand-tint` | `rgba(45, 212, 191, 0.12)` | Subtle teal fill for badges & active pills |
 | `--brand-border` | `rgba(45, 212, 191, 0.28)` | Teal border for subtle chips & calls |
 | `--learn-accent` | `#2DD4BF` | Learn card accent & badges |
@@ -154,7 +156,7 @@ All loaded fonts include full Vietnamese (`vietnamese`) and Latin character sets
 - **Responsive Breakpoints:**
   - `<= 1120px`: `.studio-bento-grid` collapses to 1 column; `.studio-right-col` reflows into a 2-column horizontal Bento grid below the stage.
   - `<= 900px` / Tablet & Mobile (`<= 768px`): `.studio-rail` hides cleanly and transitions to `.studio-mobile-header` at top + sticky `.studio-mobile-dock` bottom navigation bar (`padding-bottom: calc(10px + env(safe-area-inset-bottom))`).
-  - `<= 640px`: Single-column `.studio-right-col`, `.quiz-options-bento`, `.exam-type-grid`, and `.exam-options-bento`; compact card padding (`20px 16px`).
+  - `<= 640px`: Single-column `.studio-right-col`, `.quiz-options-bento`, `.exam-type-grid`, and `.exam-options-bento`; compact card padding (`min-height: 260px; padding: 16px` on `.flip-card-face` and stacked `.card-actions`) so cards fit comfortably above `.studio-mobile-dock`.
 
 ---
 
@@ -172,8 +174,9 @@ All loaded fonts include full Vietnamese (`vietnamese`) and Latin character sets
 
 ### Split Exam Workspace (`ExamSetup` & `ExamRoom`)
 - **Workspace Container (`.exam-workspace-shell`):** `max-width: 1120px` container.
-- **ExamSetup (`.exam-setup-split`):** 2-column configurator & launchpad (`minmax(0, 1.45fr) minmax(280px, 0.9fr)`), featuring selectable 2-column `.exam-type-grid` / `.exam-type-card` cards (`.active` state with `--brand-tint` & `--brand-border`).
-- **ExamRoom (`.exam-room-split`):** `290px` sticky left rail (`.exam-sidebar-sticky`) housing live clock pill (`.exam-timer-pill`) and 5-column `.exam-matrix-grid` question matrix alongside the right paper stage and 2-column `.exam-options-bento` answer tiles.
+- **ExamSetup (`.exam-setup-split`):** 2-column configurator & launchpad (`minmax(0, 1.45fr) minmax(280px, 0.9fr)`), featuring selectable 2-column `.exam-type-grid` / `.exam-type-card` cards across 3 usage modes (`fill_blank`, `typed_recall`, `translate`, active state with `--brand-tint` & `--brand-border`) and the `activeRecallHideTarget` toggle.
+- **ExamRoom (`.exam-room-split`):** `290px` sticky left rail (`.exam-sidebar-sticky`) housing live clock pill (`.exam-timer-pill`) and 5-column `.exam-matrix-grid` question matrix alongside the right paper stage (`typed_recall` blank input, progressive hint tags, `.exam-options-bento` A/B/C/D answer tiles, and hidden-target workplace prompts).
+- **Learn & Quiz Inline Cues:** `LearnCard` and `QuizCard` surface danger-tinted `Hay nhầm` pills when `isRepeatedlyMissed(wordState)` and 1-line `.study-inset` TOEIC confusable tips without card swipe-to-advance gestures.
 
 ### Slide-Over Right Drawer AI Tutor (`<Drawer placement="right">`)
 - Uses Ant Design `<Drawer placement="right">` with `.ai-drawer-body` and full-height `.ai-modal-layout` (`height: 100%` without fixed `max-height: 720px` clipping).

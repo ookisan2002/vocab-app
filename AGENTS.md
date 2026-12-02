@@ -62,3 +62,13 @@ Khi xử lý các yêu cầu phát triển trong dự án này, hệ thống tu�
 ### 4. 🛑 Quy tắc An toàn Git (Git Push Protocol)
 * **Tuyệt đối KHÔNG tự ý chạy lệnh `git push`**: Mọi thay đổi mã nguồn phải được build và kiểm thử chạy trơn tru ở môi trường Local (`http://localhost:5173`) trước.
 * **Quyền kiểm soát thuộc về người dùng:** Chỉ khi người dùng kiểm tra xong ở local và đồng ý/yêu cầu thì mới được phép thực hiện thao tác đẩy code (`git push`) lên remote repository.
+
+---
+
+### 5. 📝 Quy tắc Đồng bộ Tài liệu Markdown (Documentation Sync Protocol)
+* **BẮT BUỘC cập nhật file `.md` mỗi lần thay đổi code:** Bất cứ khi nào thêm, sửa hoặc xóa tính năng, luồng nghiệp vụ, giao diện/design system, cấu trúc thư mục, hoặc lệnh chạy/kiểm thử trong dự án, **phải cập nhật đồng bộ các file `.md` mô tả liên quan trước khi báo hoàn thành hoặc commit**:
+  - `README.md`: cập nhật tính năng mới, luồng hoạt động chính, cấu trúc thư mục và lệnh chạy/kiểm thử.
+  - `design-system/vocab-master/MASTER.md`: cập nhật khi thay đổi token màu, typography, layout, responsive breakpoints hoặc pattern giao diện.
+  - `FIREBASE_SETUP.md`: cập nhật nếu thay đổi cấu hình Firebase Auth, Firestore rules hoặc biến môi trường `.env`.
+* **Xóa nội dung lỗi thời, chống rác tài liệu:** Khi cập nhật file `.md`, bắt buộc **xóa bỏ hoặc thay thế trực tiếp** các đoạn mô tả tính năng, file, token hoặc hướng dẫn cũ đã lỗi thời/bị gỡ bỏ — tuyệt đối không nối thêm bừa bãi khiến file ngày càng dài và chứa thông tin cũ.
+* **Trung thực với mã nguồn thực tế:** Chỉ mô tả hành vi, tên file, biểu tượng và lệnh kiểm tra khớp đúng với code hiện tại — tuyệt đối không ghi tính năng chưa làm hoặc đã gỡ bỏ.

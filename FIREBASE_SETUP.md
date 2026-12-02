@@ -103,7 +103,7 @@ Mở trình duyệt tại `http://localhost:5173`
 
 - Bấm **"Đăng nhập Google"** → cửa sổ popup Google hiện ra
 - Chọn tài khoản → đăng nhập thành công, hiện avatar + tên
-- Học vài từ → thấy đèn xanh "Đã đồng bộ"
+- Học vài từ → thấy trạng thái `"đã lưu"` màu xanh ở thanh tài khoản bên trái (hoặc góc trên ở giao diện mobile)
 - Mở lại trang hoặc mở thiết bị khác cùng tài khoản → tiến độ được giữ nguyên
 
 ---
