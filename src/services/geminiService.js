@@ -3,6 +3,7 @@
  */
 import { PROJECT_KNOWLEDGE } from '../data/projectKnowledge.js';
 import { DEFAULT_VOCAB } from '../data/defaultVocab.js';
+import { selectSmartDistractors } from '../utils/weakWords.js';
 import {
   containsSensitiveQuery,
   sanitizeAiOutput,
@@ -826,8 +827,242 @@ ${PROJECT_KNOWLEDGE}${wordContext}`;
 }
 
 // ─────────────────────────────────────────────────────────────
-// IELTS Exam Arena: Generation & Grading Services
+// TOEIC & Work Arena: Generation & Grading Services
 // ─────────────────────────────────────────────────────────────
+
+const ALLOWED_EXAM_TYPES = ['fill_blank', 'typed_recall', 'translate'];
+const FALLBACK_WORK_WORDS = ['schedule', 'deadline', 'meeting', 'report', 'improve', 'budget', 'client'];
+const TARGET_STOPWORDS = new Set([
+  'a', 'an', 'the', 'to', 'of', 'in', 'on', 'at', 'for', 'with', 'by', 'from', 'and', 'or',
+]);
+
+function normalizeExamTypes(enabledTypes) {
+  const raw = Array.isArray(enabledTypes) ? enabledTypes : [];
+  const filtered = Array.from(new Set(raw.filter(t => ALLOWED_EXAM_TYPES.includes(t))));
+  return filtered.length > 0 ? filtered : [...ALLOWED_EXAM_TYPES];
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchWordOrInflection(text, token) {
+  const clean = String(token || '').toLowerCase().trim();
+  if (!clean) return false;
+
+  if (new RegExp(`\\b${escapeRegExp(clean)}\\b`, 'i').test(text)) return true;
+
+  if (clean.length >= 4) {
+    if (new RegExp(`\\b${escapeRegExp(clean)}(s|es|ed|ing|ly|d)?\\b`, 'i').test(text)) {
+      return true;
+    }
+    if (/[aeiou][bcdfghjklmnpqrstvwxz]$/.test(clean)) {
+      const lastChar = escapeRegExp(clean[clean.length - 1]);
+      if (new RegExp(`\\b${escapeRegExp(clean)}${lastChar}(ed|ing|er)\\b`, 'i').test(text)) {
+        return true;
+      }
+    }
+  }
+
+  if (clean.endsWith('e') && clean.length >= 4) {
+    const stem = escapeRegExp(clean.slice(0, -1));
+    if (new RegExp(`\\b${stem}(e|ed|es|ing)\\b`, 'i').test(text)) return true;
+  }
+  if (clean.endsWith('y') && clean.length >= 4) {
+    const stem = escapeRegExp(clean.slice(0, -1));
+    if (new RegExp(`\\b${stem}(y|ies|ied)\\b`, 'i').test(text)) return true;
+  }
+  return false;
+}
+
+export function hasTargetWordUsage(cleanStudent, cleanTarget) {
+  const student = String(cleanStudent || '').toLowerCase().trim();
+  const target = String(cleanTarget || '').toLowerCase().trim();
+  if (!student || !target) return false;
+  if (student === target) return true;
+
+  const tokens = target.split(/[\s-]+/).filter(Boolean);
+  if (tokens.length <= 1) {
+    return matchWordOrInflection(student, target);
+  }
+
+  if (new RegExp(`\\b${escapeRegExp(target)}\\b`, 'i').test(student)) return true;
+
+  const contentTokens = tokens.filter(t => !TARGET_STOPWORDS.has(t));
+  const checkTokens = contentTokens.length > 0 ? contentTokens : tokens;
+  return checkTokens.every(tok => matchWordOrInflection(student, tok));
+}
+
+export function evaluateTypedRecallAnswer(studentInput, targetWord, acceptedAnswers = [], hintLevel = 0) {
+  const normalize = (val) => String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const cleanStudent = normalize(studentInput);
+  if (!cleanStudent) {
+    return {
+      score: 0,
+      isPass: false,
+      feedback: 'Bạn chưa nhập từ vào chỗ trống.',
+      mistakeTag: 'Chưa trả lời',
+    };
+  }
+
+  const candidates = [targetWord, ...(Array.isArray(acceptedAnswers) ? acceptedAnswers : [])]
+    .map(normalize)
+    .filter(Boolean);
+  const uniqueCandidates = Array.from(new Set(candidates));
+  const typedTokens = cleanStudent.split(/[\s-]+/).filter(Boolean);
+
+  const isMatch = uniqueCandidates.some((candidate) => {
+    if (cleanStudent === candidate) return true;
+    const candidateTokens = candidate.split(/[\s-]+/).filter(Boolean);
+    if (typedTokens.length > candidateTokens.length + 1) return false;
+    return hasTargetWordUsage(cleanStudent, candidate);
+  });
+
+  if (isMatch) {
+    if (hintLevel >= 2) {
+      return {
+        score: 7.5,
+        isPass: true,
+        feedback: 'Đúng từ nhưng bạn đã mở xem hết đáp án gợi ý — nhớ tự luyện lại nhé.',
+        mistakeTag: 'Có dùng gợi ý',
+      };
+    }
+    if (hintLevel === 1) {
+      return {
+        score: 9.0,
+        isPass: true,
+        feedback: 'Chính xác! Bạn đã nhớ ra từ đúng theo gợi ý chữ cái đầu.',
+        mistakeTag: 'Đạt (Gợi ý nhẹ)',
+      };
+    }
+    return {
+      score: 10,
+      isPass: true,
+      feedback: 'Xuất sắc! Bạn tự nhớ và dùng đúng từ theo ngữ cảnh.',
+      mistakeTag: 'Dùng tự nhiên',
+    };
+  }
+
+  return {
+    score: 0,
+    isPass: false,
+    feedback: `Chưa đúng. Đáp án phù hợp nhất là "${targetWord}".`,
+    mistakeTag: 'Quên mặt từ / Sai dạng',
+  };
+}
+
+function getFallbackWordPool() {
+  return (Array.isArray(DEFAULT_VOCAB) && DEFAULT_VOCAB.length > 0)
+    ? DEFAULT_VOCAB.map(w => w.word)
+    : FALLBACK_WORK_WORDS;
+}
+
+function maskTargetInSentence(rawExample, targetWord) {
+  if (!rawExample || !targetWord) return '';
+  const wordRegex = new RegExp(`\\b${escapeRegExp(targetWord)}\\b`, 'gi');
+  const replaced = rawExample.replace(wordRegex, '___');
+  return replaced.includes('___') ? replaced : '';
+}
+
+function buildFallbackQuestion(wordObj, qType, idx, allFallbackWords) {
+  const targetWord = wordObj?.word || 'word';
+  const vi = (wordObj?.vi || '').trim();
+  const rawExample = (wordObj?.example || '').trim();
+  const rawExampleVi = (wordObj?.exampleVi || '').trim();
+  const qId = `exam_q_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
+
+  if (qType === 'fill_blank') {
+    let prompt = maskTargetInSentence(rawExample, targetWord);
+    if (!prompt) {
+      prompt = vi
+        ? `We should focus on ___ during our team meeting today. (Gợi ý: ${vi})`
+        : 'We should focus on ___ during our team meeting today.';
+    }
+
+    const smartDistractors = selectSmartDistractors(
+      wordObj,
+      Array.isArray(DEFAULT_VOCAB) ? DEFAULT_VOCAB : [],
+      3,
+      true
+    )
+      .map(w => w?.word)
+      .filter(w => w && w.toLowerCase() !== targetWord.toLowerCase());
+
+    const uniqueDistractors = [];
+    const seen = new Set([targetWord.toLowerCase()]);
+    for (const d of smartDistractors) {
+      const key = d.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        uniqueDistractors.push(d);
+      }
+    }
+
+    if (uniqueDistractors.length < 3) {
+      const pool = (allFallbackWords || []).filter(w => w && !seen.has(w.toLowerCase()));
+      const extra = [...pool].sort(() => Math.random() - 0.5).slice(0, 3 - uniqueDistractors.length);
+      uniqueDistractors.push(...extra);
+    }
+
+    const options = [targetWord, ...uniqueDistractors.slice(0, 3)].sort(() => Math.random() - 0.5);
+
+    return {
+      id: qId,
+      type: 'fill_blank',
+      wordId: wordObj?.id,
+      targetWord,
+      prompt,
+      options,
+      correctOption: targetWord,
+      collocationNote: vi ? `${targetWord} (${vi})` : '',
+      explanation: vi
+        ? `"${targetWord}" có nghĩa là "${vi}", phù hợp nhất với ngữ cảnh công việc trong câu.`
+        : `"${targetWord}" phù hợp nhất với ngữ cảnh của câu.`,
+    };
+  }
+
+  if (qType === 'typed_recall') {
+    const prompt =
+      maskTargetInSentence(rawExample, targetWord) ||
+      'We should focus on ___ during our team meeting today.';
+
+    return {
+      id: qId,
+      type: 'typed_recall',
+      wordId: wordObj?.id,
+      targetWord,
+      prompt,
+      viHint: vi || 'từ mục tiêu',
+      acceptedAnswers: [targetWord],
+      collocationNote: rawExample ? `Cụm trong câu: "${rawExample}"` : '',
+      explanation: vi
+        ? `"${targetWord}" (${vi}) là từ chính xác cần nhớ để điền vào ngữ cảnh này.`
+        : `"${targetWord}" là từ phù hợp nhất với ngữ cảnh của câu.`,
+    };
+  }
+
+  // 'translate'
+  const useExampleVi = Boolean(rawExampleVi && rawExampleVi.length <= 160 && rawExample);
+  const viPrompt = useExampleVi
+    ? rawExampleVi
+    : vi
+      ? `Hãy viết 1 câu nhắn đồng nghiệp/khách hàng diễn đạt ý: "${vi}".`
+      : 'Hãy viết 1 câu tiếng Anh ngắn gọn trong công việc phù hợp với ngữ cảnh này.';
+  const suggestedSentence = useExampleVi
+    ? rawExample
+    : (rawExample || `We need to discuss ${targetWord} with the team today.`);
+
+  return {
+    id: qId,
+    type: 'translate',
+    wordId: wordObj?.id,
+    targetWord,
+    viPrompt,
+    targetWordHint: targetWord,
+    collocationNote: vi ? `${targetWord} (${vi})` : targetWord,
+    suggestedSentence,
+  };
+}
 
 /**
  * Resilient JSON extractor for Gemini text output
@@ -860,91 +1095,21 @@ export function extractJsonFromText(rawText) {
 }
 
 /**
- * Fallback generator for exam questions when offline or API call fails
+ * Fallback generator for practical TOEIC & work exam questions when offline or API call fails
  */
 export function generateFallbackExamQuestions(selectedWords, enabledTypes) {
   if (!Array.isArray(selectedWords) || selectedWords.length === 0) return [];
-  const types = (Array.isArray(enabledTypes) && enabledTypes.length > 0)
-    ? enabledTypes
-    : ['fill_blank', 'reorder', 'translate'];
-
-  const allFallbackWords = (Array.isArray(DEFAULT_VOCAB) && DEFAULT_VOCAB.length > 0)
-    ? DEFAULT_VOCAB.map(w => w.word)
-    : ['crucial', 'imperative', 'ubiquitous', 'sustainable', 'mitigate', 'scrutinize', 'exacerbate'];
+  const types = normalizeExamTypes(enabledTypes);
+  const allFallbackWords = getFallbackWordPool();
 
   return selectedWords.map((wordObj, idx) => {
     const qType = types[idx % types.length];
-    const targetWord = wordObj.word || 'word';
-    const vi = wordObj.vi || '';
-    const example = (wordObj.example && wordObj.example.trim())
-      ? wordObj.example.trim()
-      : `The research clearly demonstrates that ${targetWord} plays a pivotal role in modern society.`;
-
-    const qId = `exam_q_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
-
-    if (qType === 'fill_blank') {
-      const wordRegex = new RegExp(`\\b${targetWord}\\b`, 'gi');
-      let prompt = example.replace(wordRegex, '___');
-      if (!prompt.includes('___')) {
-        prompt = `Scholars have suggested that ___ is an indispensable factor in this context. (Gợi ý: ${vi})`;
-      }
-
-      const pool = allFallbackWords.filter(w => w.toLowerCase() !== targetWord.toLowerCase());
-      const shuffledDistractors = [...pool].sort(() => Math.random() - 0.5).slice(0, 3);
-      const options = [targetWord, ...shuffledDistractors].sort(() => Math.random() - 0.5);
-
-      return {
-        id: qId,
-        type: 'fill_blank',
-        wordId: wordObj.id,
-        targetWord,
-        prompt,
-        options,
-        correctOption: targetWord,
-        explanation: `"${targetWord}" mang nghĩa "${vi}", phù hợp nhất về mặt học thuật và ngữ cảnh của câu.`
-      };
-    }
-
-    if (qType === 'reorder') {
-      let targetSentence = example;
-      if (!targetSentence.toLowerCase().includes(targetWord.toLowerCase())) {
-        targetSentence = `It is imperative to ${targetWord} the primary issues in this field.`;
-      }
-      const rawTokens = targetSentence.split(/\s+/).filter(Boolean);
-      let scrambledTokens = [...rawTokens].sort(() => Math.random() - 0.5);
-      if (scrambledTokens.join(' ') === rawTokens.join(' ') && scrambledTokens.length > 1) {
-        const tmp = scrambledTokens[0];
-        scrambledTokens[0] = scrambledTokens[1];
-        scrambledTokens[1] = tmp;
-      }
-
-      return {
-        id: qId,
-        type: 'reorder',
-        wordId: wordObj.id,
-        targetWord,
-        targetSentence,
-        scrambledTokens,
-        viMeaning: `Sắp xếp các từ để hoàn thiện câu học thuật chứa từ "${targetWord}" (${vi})`
-      };
-    }
-
-    // Default: 'translate'
-    const viPrompt = `Hãy diễn đạt ý sau sang tiếng Anh học thuật IELTS (bắt buộc dùng từ "${targetWord}"): ${vi} là một yếu tố mang tính quyết định trong sự phát triển bền vững.`;
-    return {
-      id: qId,
-      type: 'translate',
-      wordId: wordObj.id,
-      targetWord,
-      viPrompt,
-      targetWordHint: targetWord,
-      suggestedSentence: example
-    };
+    return buildFallbackQuestion(wordObj, qType, idx, allFallbackWords);
   });
 }
 
 /**
- * Generate high-level IELTS exam questions using Gemini API, with automatic fallback
+ * Generate practical TOEIC & workplace exam questions using Gemini API, with automatic fallback
  */
 export async function generateExamQuestions(apiKey, selectedWords, enabledTypes) {
   if (!Array.isArray(selectedWords) || selectedWords.length === 0) {
@@ -952,9 +1117,7 @@ export async function generateExamQuestions(apiKey, selectedWords, enabledTypes)
   }
 
   const cleanKey = (apiKey || '').trim();
-  const types = (Array.isArray(enabledTypes) && enabledTypes.length > 0)
-    ? enabledTypes
-    : ['fill_blank', 'reorder', 'translate'];
+  const types = normalizeExamTypes(enabledTypes);
 
   if (!cleanKey) {
     console.info('[GeminiService] No API key provided, generating exam with intelligent fallback.');
@@ -975,27 +1138,45 @@ export async function generateExamQuestions(apiKey, selectedWords, enabledTypes)
     };
   });
 
-  const systemInstructionText = `Bạn là Giám khảo Khảo thí IELTS Học thuật & Chuyên gia Ngôn ngữ Anh (Band 8.5+).
-Nhiệm vụ của bạn là biên soạn một bộ đề thi kiểm tra năng lực từ vựng IELTS dạng JSON thuần túy, tuyệt đối không có văn bản dẫn dắt bên ngoài.
+  const systemInstructionText = `Bạn là Chuyên gia Đào tạo Tiếng Anh Giao Tiếp Công Việc & Luyện Thi TOEIC Thực Chiến.
+Nhiệm vụ của bạn là biên soạn một bộ câu hỏi kiểm tra PRACTICAL WORKPLACE USAGE & COLLOCATION dạng JSON thuần túy, tuyệt đối không có văn bản dẫn dắt bên ngoài.
 
-Các dạng câu hỏi cần tạo tương ứng theo danh sách yêu cầu:
-1. 'fill_blank': Tạo 1 câu học thuật IELTS Band 7.5+ có vị trí khuyết là "___", 4 lựa chọn A, B, C, D (gồm từ mục tiêu và 3 từ gây nhiễu cùng trình độ C1/C2), correctOption (từ đúng) và explanation (giải thích ngắn bằng tiếng Việt).
-2. 'reorder': Tạo 1 câu học thuật hoàn chỉnh chứa từ mục tiêu, xáo trộn câu thành mảng scrambledTokens (khoảng 8-12 từ/cụm từ ngắn), và viMeaning (nghĩa tiếng Việt tương ứng của cả câu).
-3. 'translate': Đưa ra 1 câu tiếng Việt mang văn phong học thuật IELTS (viPrompt), yêu cầu học viên dịch sang tiếng Anh bắt buộc dùng từ targetWord, và suggestedSentence (câu dịch tiếng Anh mẫu Band 8.5+).
+NGUYÊN TẮC BẮT BUỘC:
+- Tuyệt đối KHÔNG viết câu học thuật hàn lâm, phức tạp kiểu IELTS.
+- Tập trung vào NGỮ CẢNH CÔNG SỞ THỰC TẾ (email công việc, tin nhắn Slack/Teams, họp hành, báo cáo, trao đổi với khách hàng/đồng nghiệp, TOEIC) và COLLOCATION / GIỚI TỪ đi kèm tự nhiên.
+- Chỉ tạo đúng các dạng câu hỏi được yêu cầu trong danh sách: 'fill_blank', 'typed_recall', 'translate' (tuyệt đối KHÔNG tạo 'reorder').
+
+Chi tiết từng dạng câu hỏi theo danh sách yêu cầu:
+1. 'fill_blank':
+   - "prompt": 1 câu tiếng Anh công việc/TOEIC ngắn gọn (8–14 từ) có chỗ trống "___".
+   - "options": mảng gồm đúng 4 đáp án (gồm targetWord + 3 từ gây nhiễu có tính thuyết phục cao: cùng chủ đề công việc, cùng họ từ hoặc bẫy collocation/dễ nhầm).
+   - "correctOption": chính xác là targetWord.
+   - "collocationNote": 1 ghi chú ngắn gọn (tiếng Việt/Anh) chỉ ra cụm từ/collocation hoặc giới từ tự nhiên đi với targetWord.
+   - "explanation": giải thích 1 câu ngắn gọn, dễ hiểu bằng tiếng Việt.
+2. 'typed_recall':
+   - "prompt": 1 câu tiếng Anh công việc/TOEIC ngắn gọn (8–14 từ) có chỗ trống "___" (KHÔNG có A/B/C/D).
+   - "viHint": gợi ý nghĩa ngắn gọn 2–6 từ tiếng Việt diễn đạt đúng nghĩa cần điền vào chỗ trống (TUYỆT ĐỐI KHÔNG để lộ bất kỳ từ tiếng Anh nào hay chính targetWord trong viHint).
+   - "acceptedAnswers": mảng các đáp án tiếng Anh được chấp nhận (luôn có targetWord, kèm biến thể chia thì/số nhiều nếu ngữ cảnh cho phép).
+   - "collocationNote": 1 ghi chú ngắn gọn về collocation/cụm từ tự nhiên trong câu.
+   - "explanation": giải thích 1 câu ngắn gọn bằng tiếng Việt.
+3. 'translate':
+   - "viPrompt": 1 tình huống giao tiếp công sở ngắn gọn bằng tiếng Việt (8–15 từ) yêu cầu người học diễn đạt ý tự nhiên khi nhắn tin/viết email/họp (TUYỆT ĐỐI KHÔNG in từ tiếng Anh targetWord vào trong viPrompt).
+   - "collocationNote": 1 ghi chú ngắn gọn về cụm từ/giới từ nên dùng kèm targetWord.
+   - "suggestedSentence": 1 câu tiếng Anh mẫu ngắn gọn, tự nhiên chuẩn văn phòng/TOEIC (có dùng targetWord).
 
 QUY CÁCH ĐẦU RA:
 Chỉ trả về 1 mảng JSON thuần túy:
 [
   {
     "id": "q_1",
-    "type": "fill_blank" | "reorder" | "translate",
+    "type": "fill_blank" | "typed_recall" | "translate",
     "wordId": "...",
     "targetWord": "...",
     // Các trường tương ứng với từng dạng câu hỏi như mô tả trên
   }
 ]`;
 
-  const userPrompt = `Hãy tạo bộ đề thi IELTS cho danh sách ${selectedWords.length} từ sau:\n${JSON.stringify(promptItems, null, 2)}`;
+  const userPrompt = `Hãy tạo bộ câu hỏi kiểm tra PRACTICAL WORKPLACE USAGE & COLLOCATION (ngắn gọn, thực tế, dễ ứng dụng nơi công sở) cho danh sách ${selectedWords.length} từ sau:\n${JSON.stringify(promptItems, null, 2)}`;
 
   const formattedContents = [
     {
@@ -1034,14 +1215,77 @@ Chỉ trả về 1 mảng JSON thuần túy:
       const parsed = extractJsonFromText(rawText);
 
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // Normalize IDs and match wordId
-        return parsed.map((item, idx) => {
-          const originalWord = selectedWords[idx] || selectedWords.find(w => w.word.toLowerCase() === item.targetWord?.toLowerCase());
+        const allFallbackWords = getFallbackWordPool();
+        return selectedWords.map((originalWord, idx) => {
+          const expectedType = types[idx % types.length];
+          const matched =
+            parsed.find(item => item && item.wordId === originalWord.id) ||
+            parsed.find(item => item && item.targetWord && item.targetWord.toLowerCase() === originalWord.word?.toLowerCase()) ||
+            parsed[idx];
+
+          if (!matched || !ALLOWED_EXAM_TYPES.includes(matched.type) || !types.includes(matched.type)) {
+            return buildFallbackQuestion(originalWord, expectedType, idx, allFallbackWords);
+          }
+
+          if (matched.type === 'fill_blank') {
+            const hasValidPrompt = typeof matched.prompt === 'string' && matched.prompt.includes('___');
+            const hasValidOptions = Array.isArray(matched.options) && matched.options.length >= 2;
+            if (!hasValidPrompt || !hasValidOptions) {
+              return buildFallbackQuestion(originalWord, 'fill_blank', idx, allFallbackWords);
+            }
+            return {
+              ...matched,
+              id: matched.id || `exam_q_${Date.now()}_${idx}`,
+              wordId: originalWord.id,
+              targetWord: originalWord.word,
+              correctOption: matched.correctOption || originalWord.word,
+              collocationNote: typeof matched.collocationNote === 'string' ? matched.collocationNote : '',
+            };
+          }
+
+          if (matched.type === 'typed_recall') {
+            const hasValidPrompt = typeof matched.prompt === 'string' && matched.prompt.includes('___');
+            if (!hasValidPrompt) {
+              return buildFallbackQuestion(originalWord, 'typed_recall', idx, allFallbackWords);
+            }
+            const rawAccepted = Array.isArray(matched.acceptedAnswers)
+              ? matched.acceptedAnswers.filter(a => typeof a === 'string' && a.trim()).map(a => a.trim())
+              : [];
+            const hasOriginal = rawAccepted.some(
+              a => a.toLowerCase() === String(originalWord.word || '').toLowerCase()
+            );
+            const acceptedAnswers = hasOriginal
+              ? rawAccepted
+              : [originalWord.word, ...rawAccepted].filter(Boolean);
+
+            return {
+              ...matched,
+              id: matched.id || `exam_q_${Date.now()}_${idx}`,
+              type: 'typed_recall',
+              wordId: originalWord.id,
+              targetWord: originalWord.word,
+              viHint:
+                typeof matched.viHint === 'string' && matched.viHint.trim()
+                  ? matched.viHint.trim()
+                  : (originalWord.vi || 'từ mục tiêu'),
+              acceptedAnswers,
+              collocationNote: typeof matched.collocationNote === 'string' ? matched.collocationNote : '',
+              explanation: typeof matched.explanation === 'string' ? matched.explanation : '',
+            };
+          }
+
+          if (!matched.viPrompt || typeof matched.viPrompt !== 'string') {
+            return buildFallbackQuestion(originalWord, 'translate', idx, allFallbackWords);
+          }
+
           return {
-            ...item,
-            id: item.id || `exam_q_${Date.now()}_${idx}`,
-            wordId: originalWord?.id || item.wordId || `w_${idx}`,
-            targetWord: originalWord?.word || item.targetWord,
+            ...matched,
+            id: matched.id || `exam_q_${Date.now()}_${idx}`,
+            wordId: originalWord.id,
+            targetWord: originalWord.word,
+            targetWordHint: matched.targetWordHint || originalWord.word,
+            collocationNote: typeof matched.collocationNote === 'string' ? matched.collocationNote : '',
+            suggestedSentence: matched.suggestedSentence || originalWord.example || '',
           };
         });
       }
@@ -1056,12 +1300,12 @@ Chỉ trả về 1 mảng JSON thuần túy:
 }
 
 /**
- * Fallback grading function for translation questions
+ * Fallback grading function for practical translation questions
  */
 export function gradeFallbackExamTranslations(translationSubmissions) {
   if (!Array.isArray(translationSubmissions)) return [];
   return translationSubmissions.map(sub => {
-    const { id, targetWord, studentTranslation, suggestedSentence } = sub;
+    const { id, targetWord, studentTranslation, suggestedSentence, collocationNote } = sub;
     const cleanStudent = (studentTranslation || '').trim().toLowerCase();
     const cleanTarget = (targetWord || '').trim().toLowerCase();
 
@@ -1070,34 +1314,40 @@ export function gradeFallbackExamTranslations(translationSubmissions) {
         id,
         score: 0,
         isPass: false,
+        mistakeTag: 'Chưa trả lời',
+        collocationNote: collocationNote || (targetWord ? `Cụm gợi ý: "${targetWord}"` : ''),
         feedback: 'Bạn chưa nhập câu trả lời cho câu hỏi này.',
-        grammarNotes: 'Vui lòng hoàn thành câu dịch.',
-        betterAlternative: suggestedSentence || 'N/A'
+        grammarNotes: 'Hãy thử viết một câu ngắn (khoảng 3–6 từ) có dùng từ mục tiêu.',
+        betterAlternative: suggestedSentence || 'N/A',
       };
     }
 
-    const hasTarget = cleanStudent.includes(cleanTarget);
+    const hasTarget = hasTargetWordUsage(cleanStudent, cleanTarget);
     const wordCount = cleanStudent.split(/\s+/).filter(Boolean).length;
 
-    if (hasTarget && wordCount >= 6) {
+    if (hasTarget && wordCount >= 3) {
       return {
         id,
-        score: 8.0,
+        score: 8.5,
         isPass: true,
-        feedback: `Tuyệt vời! Bạn đã sử dụng chính xác từ mục tiêu "${targetWord}" với cấu trúc câu học thuật mạch lạc.`,
-        grammarNotes: 'Câu văn có cấu trúc rõ ràng, sử dụng collocation hợp lý.',
-        betterAlternative: suggestedSentence || studentTranslation
+        mistakeTag: 'Dùng tự nhiên',
+        collocationNote: collocationNote || (targetWord ? `Đã dùng đúng "${targetWord}" trong ngữ cảnh công việc.` : ''),
+        feedback: `Rất tốt! Bạn đã dùng đúng từ "${targetWord}" trong ngữ cảnh đơn giản, dễ hiểu.`,
+        grammarNotes: 'Câu ngắn gọn, đúng trọng tâm và phù hợp giao tiếp công việc.',
+        betterAlternative: suggestedSentence || studentTranslation,
       };
     }
 
-    if (hasTarget && wordCount < 6) {
+    if (hasTarget && wordCount < 3) {
       return {
         id,
         score: 6.0,
         isPass: false,
-        feedback: `Bạn đã dùng được từ "${targetWord}", tuy nhiên câu còn quá ngắn và chưa tạo được ngữ cảnh học thuật chuẩn IELTS.`,
-        grammarNotes: 'Nên mở rộng các mệnh đề phụ hoặc cụm trạng từ để câu tự nhiên hơn.',
-        betterAlternative: suggestedSentence || studentTranslation
+        mistakeTag: 'Chưa đủ câu hoàn chỉnh',
+        collocationNote: collocationNote || (targetWord ? `Hãy ghép "${targetWord}" vào câu đủ chủ-vị.` : ''),
+        feedback: `Bạn đã nhớ được từ "${targetWord}", nhưng câu còn hơi ngắn (${wordCount} từ). Hãy ghép thành câu hoàn chỉnh 3–4 từ nhé.`,
+        grammarNotes: 'Chỉ cần thêm chủ ngữ và động từ đơn giản là câu sẽ hoàn chỉnh hơn.',
+        betterAlternative: suggestedSentence || studentTranslation,
       };
     }
 
@@ -1105,15 +1355,17 @@ export function gradeFallbackExamTranslations(translationSubmissions) {
       id,
       score: 4.5,
       isPass: false,
+      mistakeTag: 'Thiếu từ mục tiêu',
+      collocationNote: collocationNote || (targetWord ? `Cần dùng từ/cụm "${targetWord}" trong câu.` : ''),
       feedback: `Chưa tìm thấy từ mục tiêu "${targetWord}" trong câu dịch của bạn.`,
-      grammarNotes: `Yêu cầu bắt buộc là phải lồng ghép chính xác từ "${targetWord}".`,
-      betterAlternative: suggestedSentence || studentTranslation
+      grammarNotes: `Hãy đưa đúng từ "${targetWord}" vào một câu ngắn gọn để ghi nhớ cách dùng nhé.`,
+      betterAlternative: suggestedSentence || studentTranslation,
     };
   });
 }
 
 /**
- * Grade translation submissions using Gemini AI (Band 8.5+ evaluator)
+ * Grade translation submissions using Gemini AI (Friendly TOEIC & Workplace teacher)
  */
 export async function gradeExamTranslations(apiKey, translationSubmissions) {
   if (!Array.isArray(translationSubmissions) || translationSubmissions.length === 0) {
@@ -1125,14 +1377,16 @@ export async function gradeExamTranslations(apiKey, translationSubmissions) {
     return gradeFallbackExamTranslations(translationSubmissions);
   }
 
-  const systemInstructionText = `Bạn là Giám khảo Chấm thi IELTS Writing & Translation (Band 8.5+).
-Nhiệm vụ của bạn là đánh giá công tâm các câu dịch tiếng Anh của học viên dựa trên câu tiếng Việt gốc và từ vựng mục tiêu bắt buộc.
+  const systemInstructionText = `Bạn là Giáo viên Tiếng Anh Công Việc & TOEIC Thân Thiện, Thực Tế.
+Nhiệm vụ của bạn là đánh giá **PRACTICAL WORKPLACE USAGE** (tính rõ ý, đúng collocation/giới từ, ngữ điệu tự nhiên nơi công sở) cho câu dịch của học viên dựa trên tình huống tiếng Việt gốc và targetWord bắt buộc.
 
 QUY TẮC CHẤM ĐIỂM (Thang 10 điểm):
-- Từ vựng mục tiêu: Bắt buộc học viên phải dùng đúng từ vựng này (đúng nghĩa, đúng dạng từ hoặc collocation tự nhiên).
-- Ngữ pháp & Văn phong: Chuẩn văn phong học thuật IELTS Writing/Speaking, tránh dịch word-by-word ngô nghê.
-- Đạt (isPass = true): score >= 7.0 (tương đương IELTS Band 7.0+).
-- Chưa đạt (isPass = false): score < 7.0.
+- Mục tiêu kiểm tra là học viên NHỚ TỪ và BIẾT DÙNG TỪ ĐÓ TỰ NHIÊN trong email/Slack/họp công việc, KHÔNG đòi hỏi văn phong học thuật IELTS.
+- Đạt (isPass = true, score >= 7.0): Chỉ cần dùng đúng targetWord (hoặc chia thì/dạng từ đúng), đúng collocation/giới từ cơ bản, truyền đạt rõ ý tình huống.
+- KHÔNG trừ điểm vì câu ngắn hay đơn giản! Nếu câu ngắn gọn, đúng từ, đúng collocation và rõ ý vẫn cho điểm cao (8.0 - 9.5).
+- Chưa đạt (isPass = false, score < 7.0): Thiếu từ mục tiêu, sai hẳn nghĩa, hoặc dùng sai cụm từ/giới từ làm câu tối nghĩa.
+- mistakeTag: chọn ĐÚNG 1 trong 5 nhãn sau: "Dùng tự nhiên" | "Sai cụm từ / giới từ" | "Sai thì / dạng từ" | "Chưa dùng đúng từ" | "Chưa tự nhiên".
+- betterAlternative: 1 câu tiếng Anh ngắn gọn, tự nhiên, sẵn sàng gửi ngay trong môi trường công sở.
 
 QUY CÁCH ĐẦU RA:
 Chỉ trả về 1 mảng JSON thuần túy:
@@ -1141,13 +1395,15 @@ Chỉ trả về 1 mảng JSON thuần túy:
     "id": "id của câu hỏi",
     "score": 8.5,
     "isPass": true,
-    "feedback": "Nhận xét súc tích 1-2 câu tiếng Việt về ưu điểm và cách dùng từ",
-    "grammarNotes": "Ghi chú ngữ pháp hoặc collocation cần lưu ý",
-    "betterAlternative": "Câu tiếng Anh nâng cấp chuẩn IELTS Band 8.5+"
+    "mistakeTag": "Dùng tự nhiên",
+    "collocationNote": "Ghi chú ngắn gọn về collocation/giới từ đi kèm targetWord",
+    "feedback": "Nhận xét thân thiện, súc tích 1-2 câu tiếng Việt về độ rõ ý và cách dùng từ",
+    "grammarNotes": "Ghi chú ngắn gọn (nếu cần lưu ý ngữ pháp hoặc giới từ)",
+    "betterAlternative": "1 câu tiếng Anh ngắn gọn, sẵn sàng gửi ngay trong công việc"
   }
 ]`;
 
-  const userPrompt = `Hãy chấm các câu dịch sau đây của học viên:\n${JSON.stringify(translationSubmissions, null, 2)}`;
+  const userPrompt = `Hãy chấm các câu dịch sau đây của học viên theo tiêu chí Practical Workplace Usage (rõ ý, đúng collocation/giới từ, tự nhiên nơi công sở):\n${JSON.stringify(translationSubmissions, null, 2)}`;
 
   const formattedContents = [
     {
@@ -1186,13 +1442,16 @@ Chỉ trả về 1 mảng JSON thuần túy:
 
       if (Array.isArray(parsed) && parsed.length > 0) {
         return parsed.map((item, idx) => {
-          const sub = translationSubmissions[idx] || translationSubmissions.find(s => s.id === item.id);
-          const score = typeof item.score === 'number' ? item.score : (item.isPass ? 7.5 : 5.0);
+          const sub = translationSubmissions.find(s => s.id === item.id) || translationSubmissions[idx];
+          const score = typeof item.score === 'number' ? item.score : (item.isPass ? 8.5 : 5.0);
+          const isPass = score >= 7.0;
           return {
             id: item.id || sub?.id,
             score,
-            isPass: score >= 7.0,
-            feedback: item.feedback || (score >= 7.0 ? 'Câu dịch tốt và tự nhiên.' : 'Cần cải thiện cách diễn đạt.'),
+            isPass,
+            mistakeTag: item.mistakeTag || (isPass ? 'Dùng tự nhiên' : 'Chưa tự nhiên'),
+            collocationNote: item.collocationNote || sub?.collocationNote || '',
+            feedback: item.feedback || (isPass ? 'Bạn đã dùng đúng từ trong câu ngắn gọn, dễ hiểu.' : 'Cần điều chỉnh lại cách dùng từ hoặc nghĩa câu.'),
             grammarNotes: item.grammarNotes || '',
             betterAlternative: item.betterAlternative || sub?.suggestedSentence || '',
           };
