@@ -72,3 +72,11 @@ Khi xử lý các yêu cầu phát triển trong dự án này, hệ thống tu�
   - `FIREBASE_SETUP.md`: cập nhật nếu thay đổi cấu hình Firebase Auth, Firestore rules hoặc biến môi trường `.env`.
 * **Xóa nội dung lỗi thời, chống rác tài liệu:** Khi cập nhật file `.md`, bắt buộc **xóa bỏ hoặc thay thế trực tiếp** các đoạn mô tả tính năng, file, token hoặc hướng dẫn cũ đã lỗi thời/bị gỡ bỏ — tuyệt đối không nối thêm bừa bãi khiến file ngày càng dài và chứa thông tin cũ.
 * **Trung thực với mã nguồn thực tế:** Chỉ mô tả hành vi, tên file, biểu tượng và lệnh kiểm tra khớp đúng với code hiện tại — tuyệt đối không ghi tính năng chưa làm hoặc đã gỡ bỏ.
+
+---
+
+### 6. 🧩 Quy trình Áp dụng Agent Skills cho Feature Mới (`.agents/skills/`)
+Khi phát triển tính năng mới hoặc refactor giao diện/code React, bắt buộc tham chiếu đúng các skill đã cài đặt trong `.agents/skills/`:
+* **Code & Hiệu năng:** `.agents/skills/vercel-react-best-practices/SKILL.md` + `.agents/skills/vercel-composition-patterns/SKILL.md`
+* **Giao diện:** `.agents/skills/frontend-design/SKILL.md` kết hợp `.agents/skills/ui-ux-pro-max/SKILL.md` và đặc tả `design-system/vocab-master/MASTER.md` *(dự án dùng **Ant Design v6**, không dùng `shadcn/ui` trừ khi chuyển bộ UI sau này)*
+* **Kiểm tra chéo trước commit / PR:** `.agents/skills/web-design-guidelines/SKILL.md` (rá soát accessibility, focus states, UX trước khi chốt bàn giao)

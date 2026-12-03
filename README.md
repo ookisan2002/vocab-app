@@ -56,6 +56,9 @@ src/
 ├── utils/                            # srs.js, weakWords.js, exampleHighlight.jsx, securityGuard.js
 └── data/                             # defaultVocab.js, projectKnowledge.js
 design-system/vocab-master/MASTER.md  # Đặc tả Design System Bento Studio 2.0
+.agents/skills/                       # Agent skills (ui-ux-pro-max, vercel-react-best-practices, vercel-composition-patterns, frontend-design, web-design-guidelines)
+skills-lock.json                      # Lockfile các Agent skills của dự án
+AGENTS.md / GEMINI.md                 # Quy trình model tiering, rule đồng bộ .md & áp dụng skill
 FIREBASE_SETUP.md                     # Hướng dẫn cấu hình Firebase Auth & Firestore
 ```
 
