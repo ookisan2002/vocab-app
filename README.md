@@ -9,7 +9,7 @@
 ### 1. Không gian học tập Bento Studio 2.0 & Thẻ lật 3D
 - **Bố cục 3 vùng trên Desktop & Dock trên Mobile:**
   - **Left Rail (`.studio-rail`)**: chuyển giữa *Phòng học từ* / *Bài kiểm tra AI*, mở nhanh *AI Vocab Tutor*, *Kho từ vựng*, *Thêm từ mới*, đổi nền Sáng/Tối và đồng bộ tài khoản Google. Trên màn hình `<= 900px` tự chuyển thành top bar gọn + dock 4 nút dưới cùng.
-  - **Center Focus Stage**: thanh toolbar lọc chủ đề/chế độ gọn + thẻ học 3D lật thật (`rotateY(180deg)` qua CSS Grid overlap) và thẻ trắc nghiệm Bento 2x2.
+  - **Center Focus Stage**: thanh toolbar lọc chủ đề/chế độ gọn + thẻ học 3D lật thật (`rotateY(180deg)` qua CSS Grid overlap) và thẻ trắc nghiệm Bento 2x2. Mặt sau thẻ học (`LearnCard`) và phản hồi sau khi chọn đáp án (`QuizCard`) tích hợp trực tiếp cụm **Đồng nghĩa / Trái nghĩa (`WordRelationsRow`)** ngay trong luồng học.
   - **Right Bento Telemetry Column**: vòng tròn tiến độ & 4 ô KPI (`Chưa học`, `Đang ôn`, `Đã kiểm tra`, `Thành thạo`), CTA mở nhanh *AI Tutor* (tự ẩn đáp án khi đang đố từ hoặc ở chế độ đoán từ), và feed *Hoạt động gần đây*.
 - **Hai chế độ giao diện tương phản chuẩn WCAG AA:**
   - **Light Editorial Paper** (mặc định: `#F7F7F4` / `#FFFFFF` / `#0F766E` / `#B45309`) & **Dark Slate** (`#0D0F12` / `#15181E` / `#2DD4BF` / `#FBBF24`), kết hợp typography `Newsreader` + `Inter` + `Plus Jakarta Sans` + `JetBrains Mono`.
@@ -31,9 +31,10 @@
 - **Phòng thi chia đôi (`ExamRoom.jsx`):** cột trái cố định đồng hồ đếm ngược + ma trận đánh số câu hỏi/cắm cờ; cột phải tập trung đề bài & nhập đáp án.
 - **Kết quả & Sửa sai tức thì (`ExamResult.jsx`):** chấm bằng Gemini API (hoặc bộ chấm/tạo đề Offline dự phòng khi chưa nhập key), hiển thị chẩn đoán `mistakeTag`, `collocationNote`, câu gợi ý dùng ngay nơi công sở, lưu tối đa 30 lịch sử thi (`examHistory`), đồng thời có nút **"Thực hành lại ngay N câu chưa vững"** cho các câu chưa đạt hoặc phải mở hết gợi ý.
 
-### 4. AI Vocab Tutor Side-Drawer & Quản lý từ vựng
-- **AI Vocab Tutor (`AiTutorModal.jsx`):** hiển thị dạng ngăn kéo trượt bên phải (`<Drawer placement="right">`), hỗ trợ đa phiên chat, tìm kiếm đoạn chat, prompt gợi ý ngắn gọn, hiển thị code/format nhập từ hàng loạt và cấu hình Gemini API Key cục bộ.
-- **Kho từ & Nhập liệu:** tìm kiếm, lọc theo chủ đề/trạng thái SRS, nghe phát âm (Web Speech API), thêm/sửa/xóa từ hoặc nhập hàng loạt từ văn bản / Google Sheets (`VocabListModal.jsx`, `AddWordModal.jsx`, `EditWordModal.jsx`).
+### 4. AI Vocab Tutor Side-Drawer & Schema đồng bộ (SSOT)
+- **Single Source of Truth (`src/data/vocabSchema.js`):** toàn bộ cấu trúc từ vựng (`VOCAB_FIELDS`: `word`, `phonetic`, `topic`, `vi`, `en`, `example`, `exampleVi`, `synonyms`, `antonyms`, `note`) được khai báo tập trung tại 1 hằng số duy nhất. Khi thêm/sửa trường trong schema, form nhập/sửa, parser, AI System Instruction và Quick Prompt tự động cập nhật đồng bộ theo cùng định dạng.
+- **AI Vocab Tutor (`AiTutorModal.jsx`):** hiển thị dạng ngăn kéo trượt bên phải (`<Drawer placement="right">`) theo ngữ cảnh **TOEIC & Giao tiếp công việc**, hỗ trợ đa phiên chat, tìm kiếm đoạn chat, prompt gợi ý ngắn gọn (tự sinh format chuẩn từ `vocabSchema.js`) và nút **1-click `Nhập N từ`** ngay trên khối mã hợp lệ.
+- **Kho từ & Nhập/Sửa từ:** tìm kiếm cả từ vựng, nghĩa Việt, **Đồng nghĩa / Trái nghĩa** lẫn **Chú thích** (`VocabListModal.jsx`); thêm/sửa từng từ qua component form dùng chung (`VocabFormFields.jsx` trong `AddWordModal.jsx` & `EditWordModal.jsx`). Tab nhập hàng loạt dùng `parseBulkVocabText` + bảng xem trước trực tiếp, hỗ trợ chuẩn **9 cột ngăn cách bởi `|`** (`từ | /IPA/ | nghĩa Việt | định nghĩa Anh | ví dụ | dịch ví dụ | đồng nghĩa | trái nghĩa | chú thích`) lẫn các bản ít cột/format cũ dùng `—`, cùng nhập CSV / Google Sheets (`parseSpreadsheetRows`).
 - **Đồng bộ đám mây:** đăng nhập Google qua Firebase Auth để đồng bộ tiến độ, `reviewCount`, `weakScore`, từ tự thêm, cài đặt/lịch sử bài thi và lịch sử chat lên Firestore theo thời gian thực.
 
 ---
@@ -46,15 +47,18 @@ src/
 ├── components/
 │   ├── Header.jsx                    # Desktop left rail + Mobile header & bottom dock
 │   ├── LearnCard.jsx / QuizCard.jsx  # Thẻ lật 3D & trắc nghiệm Bento 2x2
+│   ├── WordRelationsRow.jsx          # Cụm pill Đồng nghĩa / Trái nghĩa (card, quiz, compact)
+│   ├── WordNoteCallout.jsx           # Hộp hiển thị Chú thích / Ghi chú trên thẻ & quiz
+│   ├── VocabFormFields.jsx           # Form nhập/sửa từ sinh động theo vocabSchema.js
 │   ├── Dashboard.jsx / HistoryBar.jsx / FilterBar.jsx
-│   ├── AiTutorModal.jsx              # Slide-over Right Drawer AI Tutor
+│   ├── AiTutorModal.jsx              # Slide-over Right Drawer AI Tutor + nhập 1-click
 │   ├── VocabListModal.jsx / AddWordModal.jsx / EditWordModal.jsx
 │   └── Exam/                         # Split Exam Workspace (ExamPage, ExamSetup, ExamRoom, ExamResult, ExamHistory*)
 ├── hooks/                            # useAuth.js, useLearningEngine.js
 ├── services/                         # geminiService.js (AI Chat, Exam generator & usage grader)
 ├── store/                            # useStore.js (Zustand + localStorage + Firestore sync)
-├── utils/                            # srs.js, weakWords.js, exampleHighlight.jsx, securityGuard.js
-└── data/                             # defaultVocab.js, projectKnowledge.js
+├── utils/                            # srs.js, weakWords.js, wordRelations.js, bulkVocabParser.js, exampleHighlight.jsx, securityGuard.js
+└── data/                             # defaultVocab.js, vocabSchema.js, projectKnowledge.js
 design-system/vocab-master/MASTER.md  # Đặc tả Design System Bento Studio 2.0
 .agents/skills/                       # Agent skills (ui-ux-pro-max, vercel-react-best-practices, vercel-composition-patterns, frontend-design, web-design-guidelines)
 skills-lock.json                      # Lockfile các Agent skills của dự án

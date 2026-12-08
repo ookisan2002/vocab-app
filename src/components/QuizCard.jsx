@@ -24,6 +24,9 @@ import { speakText } from '../utils/srs';
 import { useStore } from '../store/useStore';
 import { renderHighlightedExample } from '../utils/exampleHighlight';
 import { isRepeatedlyMissed, isWeakWord, findConfusableTip } from '../utils/weakWords';
+import { getWordRelations } from '../utils/wordRelations';
+import WordRelationsRow from './WordRelationsRow';
+import WordNoteCallout from './WordNoteCallout';
 
 const { Text, Paragraph } = Typography;
 
@@ -35,6 +38,7 @@ export function QuizCard({ question, word, onAnswer, onNext }) {
     () => (word ? findConfusableTip(word, getAllWords()) : null),
     [word, getAllWords]
   );
+  const relations = useMemo(() => getWordRelations(word), [word]);
 
   const answered = answerState.question === question && answerState.selected !== null;
   const selected = answerState.question === question ? answerState.selected : null;
@@ -246,7 +250,7 @@ export function QuizCard({ question, word, onAnswer, onNext }) {
             </Flex>
           }
           description={
-            <Flex vertical gap={12} style={{ marginTop: 8 }}>
+            <Flex vertical gap={12} style={{ marginTop: 8, minWidth: 0 }}>
               {!selected?.correct && (
                 <div
                   style={{
@@ -298,6 +302,14 @@ export function QuizCard({ question, word, onAnswer, onNext }) {
                   </Text>
                 )}
               </Flex>
+
+              {(relations.synonyms.length > 0 || relations.antonyms.length > 0) ? (
+                <WordRelationsRow
+                  synonyms={relations.synonyms}
+                  antonyms={relations.antonyms}
+                  variant="quiz"
+                />
+              ) : null}
 
               {/* Example */}
               {word.example && (
@@ -366,6 +378,8 @@ export function QuizCard({ question, word, onAnswer, onNext }) {
                 </div>
               )}
 
+              <WordNoteCallout note={word?.note} />
+
               {confusableTip && (!selected?.correct || isWeakWord(wordState) || confusableTip.type === 'toeic') && (
                 <div
                   className="study-inset"
@@ -378,7 +392,7 @@ export function QuizCard({ question, word, onAnswer, onNext }) {
                     color: 'var(--text-secondary)',
                   }}
                 >
-                  <SwapOutlined style={{ color: 'var(--quiz-accent)', marginTop: 3, flexShrink: 0 }} />
+                  <SwapOutlined aria-hidden="true" style={{ color: 'var(--quiz-accent)', marginTop: 3, flexShrink: 0 }} />
                   <span>
                     <Text strong style={{ fontSize: '0.82rem', color: 'var(--text-primary)' }}>
                       Phân biệt dễ nhầm:{' '}

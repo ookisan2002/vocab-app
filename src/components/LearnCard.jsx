@@ -22,6 +22,9 @@ import { speakText } from '../utils/srs';
 import { useStore } from '../store/useStore';
 import { renderHighlightedExample } from '../utils/exampleHighlight';
 import { isRepeatedlyMissed, isWeakWord, findConfusableTip } from '../utils/weakWords';
+import { getWordRelations } from '../utils/wordRelations';
+import WordRelationsRow from './WordRelationsRow';
+import WordNoteCallout from './WordNoteCallout';
 
 // Re-export for backward compatibility and test access
 export { renderHighlightedExample, getSearchRegex } from '../utils/exampleHighlight';
@@ -38,6 +41,7 @@ export function LearnCard({ word, onUnderstood, onMastered, onEditWord }) {
     () => (word ? findConfusableTip(word, getAllWords()) : null),
     [word, getAllWords]
   );
+  const relations = useMemo(() => getWordRelations(word), [word]);
 
   const handleFrontClick = () => {
     const selection = window.getSelection()?.toString();
@@ -264,8 +268,8 @@ export function LearnCard({ word, onUnderstood, onMastered, onEditWord }) {
               </Space>
             </Flex>
 
-            {/* Body: Meanings + Example */}
-            <Flex vertical gap={12} style={{ marginBottom: 18, userSelect: 'text' }}>
+            {/* Body: Meanings + Relations + Example */}
+            <Flex vertical gap={10} style={{ marginBottom: 18, userSelect: 'text', minWidth: 0 }}>
               <div className="study-inset">
                 <Text
                   style={{
@@ -289,6 +293,14 @@ export function LearnCard({ word, onUnderstood, onMastered, onEditWord }) {
                   </Paragraph>
                 )}
               </div>
+
+              {(relations.synonyms.length > 0 || relations.antonyms.length > 0) ? (
+                <WordRelationsRow
+                  synonyms={relations.synonyms}
+                  antonyms={relations.antonyms}
+                  variant="card"
+                />
+              ) : null}
 
               {word.example && (
                 <div className="card-example">
@@ -357,6 +369,8 @@ export function LearnCard({ word, onUnderstood, onMastered, onEditWord }) {
                 </div>
               )}
 
+              <WordNoteCallout note={word.note} />
+
               {confusableTip && (isWeakWord(wordState) || confusableTip.type === 'toeic') && (
                 <div
                   className="study-inset"
@@ -367,7 +381,7 @@ export function LearnCard({ word, onUnderstood, onMastered, onEditWord }) {
                     lineHeight: 1.45,
                   }}
                 >
-                  <SwapOutlined style={{ color: 'var(--learn-accent)', marginRight: 6 }} />
+                  <SwapOutlined aria-hidden="true" style={{ color: 'var(--learn-accent)', marginRight: 6 }} />
                   <Text strong style={{ fontSize: '0.8rem', color: 'var(--text-primary)' }}>
                     Phân biệt:{' '}
                   </Text>

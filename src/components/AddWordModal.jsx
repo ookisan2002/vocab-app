@@ -5,7 +5,6 @@ import {
   Tabs,
   Form,
   Input,
-  AutoComplete,
   Button,
   Space,
   Checkbox,
@@ -29,43 +28,22 @@ import {
 } from '@ant-design/icons';
 import Papa from 'papaparse';
 import { useStore } from '../store/useStore';
+import {
+  parseBulkVocabText,
+  parseSpreadsheetRows,
+  CANONICAL_BULK_EXAMPLE,
+} from '../utils/bulkVocabParser';
+import {
+  BULK_COLUMN_COUNT,
+  BULK_PIPE_SEPARATOR_COUNT,
+  getBulkTemplateLine,
+  getSpreadsheetHelpText,
+  normalizeWordValues,
+} from '../data/vocabSchema';
+import VocabFormFields from './VocabFormFields';
 
 function generateId() {
   return 'c' + Date.now() + Math.random().toString(36).slice(2, 6);
-}
-
-// Parse bulk text format
-function parseBulkText(text) {
-  if (!text) return [];
-  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-  const words = [];
-  let currentTopic = 'Từ tự thêm';
-
-  for (const line of lines) {
-    if (line.startsWith('###')) {
-      currentTopic = line.replace(/^###\s*/, '').trim();
-      continue;
-    }
-
-    // Try to split on separators: —, –, -, =, :
-    const sepMatch = line.match(/^(.+?)\s*[—–\-=:]\s*(.+)$/);
-    if (!sepMatch) continue;
-
-    const word = sepMatch[1].trim();
-    const rest = sepMatch[2].trim();
-
-    // Split rest by | to get vi | en | example | exampleVi
-    const parts = rest.split('|').map(p => p.trim());
-    const vi = parts[0] || '';
-    const en = parts[1] || '';
-    const example = parts[2] || '';
-    const exampleVi = parts[3] || '';
-
-    if (word && vi) {
-      words.push({ id: generateId(), word, topic: currentTopic, vi, en, example, exampleVi });
-    }
-  }
-  return words;
 }
 
 // Convert Google Sheets URL to CSV export URL
@@ -107,6 +85,9 @@ export default function AddWordModal({ onClose }) {
   const [sheetPreview, setSheetPreview] = useState(null);
   const [sheetError, setSheetError] = useState('');
 
+  // Schema-driven spreadsheet columns helper text
+  const { requiredKeys, optionalKeys } = useMemo(() => getSpreadsheetHelpText(), []);
+
   // Extract unique topics for autocomplete
   const topicOptions = useMemo(() => {
     const unique = Array.from(new Set(getAllWords().map(w => w.topic).filter(Boolean)));
@@ -115,32 +96,28 @@ export default function AddWordModal({ onClose }) {
 
   // Single word submit
   const handleSingleFinish = (values) => {
-    const newWord = {
+    const newWord = normalizeWordValues(values, {
+      defaultTopic: 'Từ tự thêm',
       id: generateId(),
-      word: values.word.trim(),
-      phonetic: values.phonetic?.trim() || '',
-      topic: values.topic?.trim() || 'Từ tự thêm',
-      vi: values.vi.trim(),
-      en: values.en?.trim() || '',
-      example: values.example?.trim() || '',
-      exampleVi: values.exampleVi?.trim() || '',
-      note: values.note?.trim() || '',
-    };
+    });
     addCustomWords([newWord]);
     notify.success(`Đã thêm từ "${newWord.word}" thành công!`);
     onClose(goStudy ? newWord : null);
   };
 
+  const parsedBulkWords = useMemo(() => parseBulkVocabText(bulkText), [bulkText]);
+
   // Bulk text submit
   const handleBulkSave = () => {
-    const parsedWords = parseBulkText(bulkText);
-    if (parsedWords.length === 0) {
-      notify.error('Không tìm thấy từ hợp lệ nào. Định dạng: Từ — Nghĩa | Definition | Example');
+    if (parsedBulkWords.length === 0) {
+      notify.error(
+        `Không tìm thấy từ hợp lệ nào. Hãy dùng định dạng ${BULK_COLUMN_COUNT} cột ngăn cách bởi dấu | hoặc format cũ dùng —.`
+      );
       return;
     }
-    addCustomWords(parsedWords);
-    notify.success(`Đã thêm ${parsedWords.length} từ vào danh sách!`);
-    onClose(goStudy ? parsedWords[0] : null);
+    addCustomWords(parsedBulkWords);
+    notify.success(`Đã thêm ${parsedBulkWords.length} từ vào danh sách!`);
+    onClose(goStudy ? parsedBulkWords[0] : null);
   };
 
   // CSV file parser
@@ -149,30 +126,12 @@ export default function AddWordModal({ onClose }) {
       header: true,
       skipEmptyLines: true,
       complete: (result) => {
-        const rows = result.data.map(row => {
-          const r = {};
-          Object.entries(row).forEach(([k, v]) => {
-            r[k.toLowerCase().trim()] = (v || '').toString().trim();
-          });
-          return r;
-        });
-
-        const parsed = rows
-          .filter(r => r.word || r['từ'] || r['english'])
-          .map(r => ({
-            id: generateId(),
-            word: (r.word || r['từ'] || r['english'] || '').trim(),
-            phonetic: (r.phonetic || r.ipa || r['phiên âm'] || r['phien am'] || '').trim(),
-            topic: (r.topic || r['chủ đề'] || r['chu de'] || 'Từ File CSV').trim(),
-            vi: (r.vi || r['nghĩa'] || r['vietnamese'] || r['nghia'] || '').trim(),
-            en: (r.en || r['definition'] || r['english definition'] || '').trim(),
-            example: (r.example || r['câu ví dụ'] || r['sentence'] || '').trim(),
-            exampleVi: (r.examplevi || r['example_vi'] || r['dịch ví dụ'] || r['dich vi du'] || r['câu ví dụ tiếng việt'] || '').trim(),
-          }))
-          .filter(r => r.word && r.vi);
+        const parsed = parseSpreadsheetRows(result.data, 'Từ File CSV');
 
         if (parsed.length === 0) {
-          notify.error('Không tìm thấy từ hợp lệ trong file CSV. File cần có cột word, vi.');
+          notify.error(
+            `Không tìm thấy từ hợp lệ trong file CSV. File cần có cột ${requiredKeys.join(', ')}.`
+          );
           return;
         }
 
@@ -197,7 +156,7 @@ export default function AddWordModal({ onClose }) {
   const loadFromSheets = async () => {
     const csvUrl = toCsvUrl(sheetInput);
     if (!csvUrl) {
-      setSheetError('URL không hợp lệ. Cần link Google Sheets dạng /spreadsheets/d/...');
+      setSheetError('URL không hợp lệ. Cần link Google Sheets dạng /spreadsheets/d/…');
       return;
     }
     setSheetLoading(true);
@@ -209,30 +168,12 @@ export default function AddWordModal({ onClose }) {
       }
       const text = await resp.text();
       const result = Papa.parse(text, { header: true, skipEmptyLines: true });
-      const rows = result.data.map(row => {
-        const r = {};
-        Object.entries(row).forEach(([k, v]) => {
-          r[k.toLowerCase().trim()] = (v || '').toString().trim();
-        });
-        return r;
-      });
-
-      const parsed = rows
-        .filter(r => r.word || r['từ'] || r['english'])
-        .map(r => ({
-          id: generateId(),
-          word: (r.word || r['từ'] || r['english'] || '').trim(),
-          phonetic: (r.phonetic || r.ipa || r['phiên âm'] || r['phien am'] || '').trim(),
-          topic: (r.topic || r['chủ đề'] || r['chu de'] || 'Từ Google Sheets').trim(),
-          vi: (r.vi || r['nghĩa'] || r['vietnamese'] || r['nghia'] || '').trim(),
-          en: (r.en || r['definition'] || r['english definition'] || '').trim(),
-          example: (r.example || r['câu ví dụ'] || r['sentence'] || '').trim(),
-          exampleVi: (r.examplevi || r['example_vi'] || r['dịch ví dụ'] || r['dich vi du'] || r['câu ví dụ tiếng việt'] || '').trim(),
-        }))
-        .filter(r => r.word && r.vi);
+      const parsed = parseSpreadsheetRows(result.data, 'Từ Google Sheets');
 
       if (parsed.length === 0) {
-        setSheetError('Không tìm thấy dòng từ vựng hợp lệ nào trong bảng tính (cần cột word, vi).');
+        setSheetError(
+          `Không tìm thấy dòng từ vựng hợp lệ nào trong bảng tính (cần cột ${requiredKeys.join(', ')}).`
+        );
       } else {
         setSheetPreview(parsed);
         setSheetsUrl(sheetInput);
@@ -260,9 +201,9 @@ export default function AddWordModal({ onClose }) {
       render: (text, record) => (
         <Space size={6} wrap>
           <span className="study-headword" style={{ fontSize: '0.95rem' }}>{text}</span>
-          {record.phonetic && (
+          {record.phonetic ? (
             <span className="ipa-text" style={{ fontSize: '0.78rem' }}>{record.phonetic}</span>
-          )}
+          ) : null}
         </Space>
       ),
     },
@@ -270,6 +211,50 @@ export default function AddWordModal({ onClose }) {
       title: 'Nghĩa tiếng Việt',
       dataIndex: 'vi',
       key: 'vi',
+      render: (vi, record) => (
+        <div style={{ minWidth: 0 }}>
+          <div>{vi}</div>
+          {record.note?.trim() ? (
+            <Typography.Text
+              type="secondary"
+              style={{ fontSize: 12, display: 'block', marginTop: 2 }}
+            >
+              Ghi chú: {record.note.trim()}
+            </Typography.Text>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      title: 'Đồng nghĩa / Trái nghĩa',
+      key: 'relations',
+      render: (_, record) => {
+        const syns = Array.isArray(record.synonyms) ? record.synonyms : [];
+        const ants = Array.isArray(record.antonyms) ? record.antonyms : [];
+        if (syns.length === 0 && ants.length === 0) {
+          return <Typography.Text type="secondary" style={{ fontSize: 12 }}>—</Typography.Text>;
+        }
+        return (
+          <Space size={[4, 4]} wrap>
+            {syns.slice(0, 2).map((s, idx) => (
+              <Tag key={`syn-${idx}-${s}`} color="green" style={{ margin: 0, fontSize: 11 }}>
+                ĐN: {s}
+              </Tag>
+            ))}
+            {syns.length > 2 ? (
+              <Tag color="green" style={{ margin: 0, fontSize: 11 }}>+{syns.length - 2}</Tag>
+            ) : null}
+            {ants.slice(0, 2).map((a, idx) => (
+              <Tag key={`ant-${idx}-${a}`} color="volcano" style={{ margin: 0, fontSize: 11 }}>
+                TN: {a}
+              </Tag>
+            ))}
+            {ants.length > 2 ? (
+              <Tag color="volcano" style={{ margin: 0, fontSize: 11 }}>+{ants.length - 2}</Tag>
+            ) : null}
+          </Space>
+        );
+      },
     },
     {
       title: 'Chủ đề',
@@ -279,14 +264,12 @@ export default function AddWordModal({ onClose }) {
     },
   ];
 
-  const parsedBulkCount = useMemo(() => parseBulkText(bulkText).length, [bulkText]);
-
   const tabItems = [
     {
       key: 'single',
       label: (
         <Space size={6}>
-          <EditOutlined />
+          <EditOutlined aria-hidden="true" />
           <span>Thêm từng từ</span>
         </Space>
       ),
@@ -298,94 +281,7 @@ export default function AddWordModal({ onClose }) {
           requiredMark="optional"
           style={{ marginTop: 10 }}
         >
-          <Flex gap={12} wrap="wrap">
-            <Form.Item
-              name="word"
-              label="Từ tiếng Anh"
-              rules={[{ required: true, message: 'Vui lòng nhập từ tiếng Anh!' }]}
-              style={{ flex: '2 1 240px', marginBottom: 14 }}
-            >
-              <Input placeholder="e.g. critical thinking" autoFocus />
-            </Form.Item>
-
-            <Form.Item
-              name="phonetic"
-              label="Phiên âm IPA"
-              style={{ flex: '1 1 180px', marginBottom: 14 }}
-            >
-              <Input
-                className="ipa-text"
-                placeholder="e.g. /ˈkrɪt.ɪ.kəl ˈθɪŋ.kɪŋ/"
-                style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}
-              />
-            </Form.Item>
-          </Flex>
-
-          <Flex gap={12} wrap="wrap">
-            <Form.Item
-              name="topic"
-              label="Chủ đề (Topic)"
-              style={{ flex: '1 1 200px', marginBottom: 14 }}
-            >
-              <AutoComplete
-                options={topicOptions}
-                placeholder="Chọn hoặc nhập tên chủ đề mới..."
-                filterOption={(inputValue, option) =>
-                  (option?.value ?? '').toUpperCase().indexOf(inputValue.toUpperCase()) !== -1
-                }
-              />
-            </Form.Item>
-
-            <Form.Item
-              name="vi"
-              label="Nghĩa tiếng Việt"
-              rules={[{ required: true, message: 'Vui lòng nhập nghĩa tiếng Việt!' }]}
-              style={{ flex: '2 1 240px', marginBottom: 14 }}
-            >
-              <Input placeholder="e.g. tư duy phản biện" />
-            </Form.Item>
-          </Flex>
-
-          <Form.Item
-            name="en"
-            label="Nghĩa tiếng Anh (Definition)"
-            style={{ marginBottom: 14 }}
-          >
-            <Input.TextArea
-              rows={2}
-              placeholder="e.g. the objective analysis and evaluation of an issue..."
-            />
-          </Form.Item>
-
-          <Form.Item
-            name="example"
-            label="Câu ví dụ tiếng Anh"
-            style={{ marginBottom: 14 }}
-          >
-            <Input.TextArea
-              rows={2}
-              placeholder="e.g. She uses critical thinking to solve complex problems."
-            />
-          </Form.Item>
-
-          <Form.Item
-            name="exampleVi"
-            label="Dịch câu ví dụ"
-            style={{ marginBottom: 14 }}
-          >
-            <Input.TextArea
-              rows={2}
-              placeholder="e.g. Cô ấy áp dụng tư duy phản biện để giải quyết các vấn đề phức tạp."
-            />
-          </Form.Item>
-
-          <Form.Item
-            name="note"
-            label="Ghi chú cá nhân (tùy chọn)"
-            style={{ marginBottom: 16 }}
-          >
-            <Input placeholder="Ghi chú bổ sung..." />
-          </Form.Item>
+          <VocabFormFields topicOptions={topicOptions} />
 
           <Form.Item style={{ marginBottom: 0, paddingTop: 4 }}>
             <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
@@ -409,7 +305,7 @@ export default function AddWordModal({ onClose }) {
       key: 'bulk',
       label: (
         <Space size={6}>
-          <FileTextOutlined />
+          <FileTextOutlined aria-hidden="true" />
           <span>Nhập hàng loạt / CSV</span>
         </Space>
       ),
@@ -428,19 +324,19 @@ export default function AddWordModal({ onClose }) {
             }}
           >
             <p className="ant-upload-drag-icon" style={{ marginBottom: 8 }}>
-              <InboxOutlined style={{ fontSize: 34, color: 'var(--brand-accent)' }} />
+              <InboxOutlined aria-hidden="true" style={{ fontSize: 34, color: 'var(--brand-accent)' }} />
             </p>
             <Typography.Text strong style={{ fontSize: 14, color: 'var(--text-primary)' }}>
               Kéo thả hoặc bấm để chọn file CSV từ máy tính
             </Typography.Text>
             <div>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                Hỗ trợ file CSV chứa các cột: word, vi, phonetic, topic, en, example, exampleVi
+                Hỗ trợ file CSV chứa các cột: {requiredKeys.join(', ')} (tùy chọn: {optionalKeys.join(', ')})
               </Typography.Text>
             </div>
           </Upload.Dragger>
 
-          {csvPreview.length > 0 && (
+          {csvPreview.length > 0 ? (
             <div style={{ marginTop: 4 }}>
               <Alert
                 type="success"
@@ -455,11 +351,11 @@ export default function AddWordModal({ onClose }) {
                 pagination={false}
                 size="small"
               />
-              {csvPreview.length > 5 && (
+              {csvPreview.length > 5 ? (
                 <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 6, display: 'block' }}>
-                  ...và còn {csvPreview.length - 5} từ nữa
+                  …và còn {csvPreview.length - 5} từ nữa
                 </Typography.Text>
-              )}
+              ) : null}
               <Flex justify="space-between" align="center" wrap="wrap" gap={10} style={{ marginTop: 12 }}>
                 <Checkbox checked={goStudy} onChange={e => setGoStudy(e.target.checked)}>
                   Chuyển đến học từ đầu tiên ngay lập tức
@@ -469,20 +365,20 @@ export default function AddWordModal({ onClose }) {
                 </Button>
               </Flex>
             </div>
-          )}
+          ) : null}
 
           {/* Paste bulk text */}
           <div style={{ marginTop: 4 }}>
             <Alert
               type="info"
               showIcon
-              title="Hoặc dán danh sách từ theo cú pháp văn bản:"
+              title={`Hoặc dán danh sách từ theo chuẩn ${BULK_COLUMN_COUNT} cột:`}
               description={
                 <div style={{ fontSize: 12, marginTop: 4 }}>
-                  <div><code>### Tên chủ đề</code> (để đặt nhóm chủ đề cho các từ bên dưới)</div>
-                  <div><code>Từ tiếng Anh — Nghĩa Việt | Định nghĩa | Câu ví dụ | Dịch ví dụ</code></div>
+                  <div><code>### Tên chủ đề</code></div>
+                  <div><code>{getBulkTemplateLine()}</code></div>
                   <Typography.Text type="secondary" style={{ display: 'block', marginTop: 2, fontSize: 12 }}>
-                    Dấu phân cách: <code>— – - = :</code> | Dấu <code>|</code> để phân tách definition &amp; example
+                    Mỗi dòng gồm {BULK_COLUMN_COUNT} cột ({BULK_PIPE_SEPARATOR_COUNT} dấu <code>|</code>). Dùng <code>-</code> nếu bỏ trống cột tùy chọn (vẫn hỗ trợ format cũ dùng <code>—</code>).
                   </Typography.Text>
                 </div>
               }
@@ -493,14 +389,32 @@ export default function AddWordModal({ onClose }) {
               rows={6}
               value={bulkText}
               onChange={e => setBulkText(e.target.value)}
-              placeholder={`### Technology\ncritical thinking — tư duy phản biện | the ability to analyze | She uses critical thinking daily. | Cô ấy dùng tư duy phản biện hàng ngày.\nremote working — làm việc từ xa | working from home`}
+              autoComplete="off"
+              placeholder={CANONICAL_BULK_EXAMPLE}
               style={{ fontFamily: 'var(--font-mono)', fontSize: '0.84rem' }}
             />
 
+            {parsedBulkWords.length > 0 ? (
+              <div style={{ marginTop: 12 }}>
+                <Table
+                  dataSource={parsedBulkWords.slice(0, 5)}
+                  columns={previewColumns}
+                  rowKey="id"
+                  pagination={false}
+                  size="small"
+                />
+                {parsedBulkWords.length > 5 ? (
+                  <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 6, display: 'block' }}>
+                    …và còn {parsedBulkWords.length - 5} từ nữa
+                  </Typography.Text>
+                ) : null}
+              </div>
+            ) : null}
+
             <Flex justify="space-between" align="center" style={{ marginTop: 12 }} wrap="wrap" gap={8}>
               <Typography.Text type="secondary">
-                {parsedBulkCount > 0
-                  ? `Sẽ thêm ~${parsedBulkCount} từ vựng hợp lệ`
+                {parsedBulkWords.length > 0
+                  ? `Sẽ thêm ${parsedBulkWords.length} từ vựng hợp lệ`
                   : 'Chưa có từ nào được nhận diện'}
               </Typography.Text>
               <Space>
@@ -510,10 +424,10 @@ export default function AddWordModal({ onClose }) {
                 <Button
                   type="primary"
                   icon={<PlusOutlined />}
-                  disabled={parsedBulkCount === 0}
+                  disabled={parsedBulkWords.length === 0}
                   onClick={handleBulkSave}
                 >
-                  Lưu {parsedBulkCount > 0 ? `~${parsedBulkCount} từ` : 'hàng loạt'}
+                  Lưu {parsedBulkWords.length > 0 ? `${parsedBulkWords.length} từ` : 'hàng loạt'}
                 </Button>
               </Space>
             </Flex>
@@ -525,7 +439,7 @@ export default function AddWordModal({ onClose }) {
       key: 'sheets',
       label: (
         <Space size={6}>
-          <TableOutlined />
+          <TableOutlined aria-hidden="true" />
           <span>Google Sheets</span>
         </Space>
       ),
@@ -537,17 +451,31 @@ export default function AddWordModal({ onClose }) {
             title="Nhập link Google Sheets công khai"
             description={
               <span style={{ fontSize: 12 }}>
-                Đảm bảo bảng tính đã bật chia sẻ: <strong>&ldquo;Bất kỳ ai có đường liên kết đều có thể xem&rdquo;</strong> (Anyone with link can view). Cột yêu cầu: <code>word</code>, <code>vi</code> (tùy chọn: <code>phonetic</code>, <code>topic</code>, <code>en</code>, <code>example</code>, <code>exampleVi</code>).
+                Đảm bảo bảng tính đã bật chia sẻ: <strong>&ldquo;Bất kỳ ai có đường liên kết đều có thể xem&rdquo;</strong> (Anyone with link can view). Cột yêu cầu:{' '}
+                {requiredKeys.map((k, idx) => (
+                  <span key={k}>
+                    {idx > 0 ? ', ' : null}
+                    <code>{k}</code>
+                  </span>
+                ))}{' '}
+                (tùy chọn:{' '}
+                {optionalKeys.map((k, idx) => (
+                  <span key={k}>
+                    {idx > 0 ? ', ' : null}
+                    <code>{k}</code>
+                  </span>
+                ))}).
               </span>
             }
           />
 
           <Flex gap={8}>
             <Input
-              placeholder="https://docs.google.com/spreadsheets/d/..."
+              placeholder="https://docs.google.com/spreadsheets/d/…"
+              autoComplete="off"
               value={sheetInput}
               onChange={e => setSheetInput(e.target.value)}
-              style={{ flex: 1 }}
+              style={{ flex: 1, minWidth: 0 }}
             />
             <Button
               type="primary"
@@ -559,11 +487,11 @@ export default function AddWordModal({ onClose }) {
             </Button>
           </Flex>
 
-          {sheetError && (
+          {sheetError ? (
             <Alert type="error" showIcon title={sheetError} />
-          )}
+          ) : null}
 
-          {sheetPreview && (
+          {sheetPreview ? (
             <div>
               <Alert
                 type="success"
@@ -578,11 +506,11 @@ export default function AddWordModal({ onClose }) {
                 pagination={false}
                 size="small"
               />
-              {sheetPreview.length > 5 && (
+              {sheetPreview.length > 5 ? (
                 <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 6, display: 'block' }}>
-                  ...và còn {sheetPreview.length - 5} từ nữa trong bảng tính
+                  …và còn {sheetPreview.length - 5} từ nữa trong bảng tính
                 </Typography.Text>
-              )}
+              ) : null}
               <Flex justify="space-between" align="center" wrap="wrap" gap={10} style={{ marginTop: 14 }}>
                 <Checkbox checked={goStudy} onChange={e => setGoStudy(e.target.checked)}>
                   Chuyển đến học từ đầu tiên ngay lập tức
@@ -596,7 +524,7 @@ export default function AddWordModal({ onClose }) {
                 </Button>
               </Flex>
             </div>
-          )}
+          ) : null}
         </Space>
       ),
     },
@@ -618,7 +546,7 @@ export default function AddWordModal({ onClose }) {
       }}
       title={
         <Flex align="center" gap={8}>
-          <PlusOutlined style={{ color: 'var(--brand-accent)' }} />
+          <PlusOutlined aria-hidden="true" style={{ color: 'var(--brand-accent)' }} />
           <span>Thêm từ mới vào VocabMaster</span>
         </Flex>
       }

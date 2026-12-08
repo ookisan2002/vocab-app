@@ -54,6 +54,8 @@ import {
   formatSessionTitle,
 } from '../services/geminiService';
 import { SECURITY_BLOCKED_MESSAGE } from '../utils/securityGuard';
+import { parseBulkVocabText } from '../utils/bulkVocabParser';
+import { buildFormatWordsPrompt } from '../data/vocabSchema';
 
 /**
  * Helper to safely format inline markdown (code, bold, italic)
@@ -87,10 +89,11 @@ function formatInline(str) {
 }
 
 /**
- * Component to render a code block with copy button
+ * Component to render a code block with copy and 1-click vocab import buttons
  */
-function CodeBlock({ code, language, onCopied }) {
+function CodeBlock({ code, language, onCopied, onImportWords }) {
   const [copied, setCopied] = useState(false);
+  const parsedVocab = useMemo(() => parseBulkVocabText(code), [code]);
 
   const handleCopy = async () => {
     try {
@@ -127,6 +130,8 @@ function CodeBlock({ code, language, onCopied }) {
         className="ai-code-header"
         justify="space-between"
         align="center"
+        gap={8}
+        wrap="wrap"
         style={{
           userSelect: 'none',
           WebkitUserSelect: 'none',
@@ -135,16 +140,28 @@ function CodeBlock({ code, language, onCopied }) {
         <span className="ai-code-lang">
           {language || 'text'}
         </span>
-        <Button
-          className="ai-copy-btn"
-          type="text"
-          size="small"
-          icon={copied ? <CheckOutlined style={{ color: 'var(--success)' }} /> : <CopyOutlined />}
-          onClick={handleCopy}
-          style={{ fontSize: 12 }}
-        >
-          {copied ? 'Đã chép' : 'Copy'}
-        </Button>
+        <Space size={6} wrap>
+          {parsedVocab.length > 0 && onImportWords && (
+            <Button
+              size="small"
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => onImportWords(parsedVocab)}
+            >
+              Nhập {parsedVocab.length} từ
+            </Button>
+          )}
+          <Button
+            className="ai-copy-btn"
+            type="text"
+            size="small"
+            icon={copied ? <CheckOutlined style={{ color: 'var(--success)' }} /> : <CopyOutlined />}
+            onClick={handleCopy}
+            style={{ fontSize: 12 }}
+          >
+            {copied ? 'Đã chép' : 'Copy'}
+          </Button>
+        </Space>
       </Flex>
       <pre
         className="ai-code-content"
@@ -212,7 +229,7 @@ function renderTextLines(text, keyPrefix = '') {
 /**
  * Component to render structured AI messages including code blocks
  */
-function FormattedMessage({ content, onCopied }) {
+function FormattedMessage({ content, onCopied, onImportWords }) {
   if (!content) return null;
 
   const codeBlockRegex = /```([a-zA-Z0-9_-]*)\s*?(?:\r?\n)([\s\S]*?)```/g;
@@ -258,7 +275,15 @@ function FormattedMessage({ content, onCopied }) {
     >
       {segments.map((seg, sIdx) => {
         if (seg.type === 'code') {
-          return <CodeBlock key={`code-${sIdx}`} code={seg.code} language={seg.language} onCopied={onCopied} />;
+          return (
+            <CodeBlock
+              key={`code-${sIdx}`}
+              code={seg.code}
+              language={seg.language}
+              onCopied={onCopied}
+              onImportWords={onImportWords}
+            />
+          );
         }
         return renderTextLines(seg.text, `seg-${sIdx}`);
       })}
@@ -284,6 +309,7 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
   const createChatSession = useStore(s => s.createChatSession);
   const deleteChatSession = useStore(s => s.deleteChatSession);
   const updateActiveSessionMessages = useStore(s => s.updateActiveSessionMessages);
+  const addCustomWords = useStore(s => s.addCustomWords);
 
   // Derive active key from store/storage without synchronous setState in useEffect
   const activeKey = geminiApiKey || getStoredApiKey() || '';
@@ -580,27 +606,27 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
   const handleQuickPrompt = (type) => {
     let prompt = '';
     if (type === 'format_words') {
-      const topicName = wordTopic || 'IELTS Academic Core';
-      prompt = `Hãy gợi ý 5 từ vựng IELTS Band 7.5+ đắt giá về chủ đề "${topicName}" theo đúng chuẩn định dạng Nhập hàng loạt của ứng dụng (đặt trong 1 khối mã text code block duy nhất) để tôi copy dán trực tiếp. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+      const topicName = wordTopic || 'Workplace Communication';
+      prompt = buildFormatWordsPrompt(topicName);
     } else if (type === 'guide') {
-      prompt = `Hướng dẫn thật súc tích cách dùng các tính năng chính trong ứng dụng VocabMaster (Thẻ học từ mới, Thẻ kiểm tra xen kẽ, cơ chế SRS tự động) và các phím tắt. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+      prompt = `Hướng dẫn thật súc tích cách dùng các tính năng chính trong VocabMaster: Bento Studio (Thẻ học & Thẻ kiểm tra xen kẽ, SRS tự động), Bộ đếm tiến độ, Từ hay quên, Đồng nghĩa/Trái nghĩa và Bài kiểm tra AI 3 dạng (điền từ, nhớ chủ động, dịch câu). Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
     } else if (type === 'explain') {
       if (wordText) {
-        prompt = `Giải thích từ "${wordText}" (${wordVi || ''}): 1 dòng nghĩa cốt lõi, 2-3 collocations tự nhiên kèm nghĩa, 1-2 câu ví dụ ngữ cảnh IELTS Band 7.5+ kèm dịch câu. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Giải thích từ "${wordText}" (${wordVi || ''}) theo ngữ cảnh TOEIC & công sở: 1 dòng nghĩa cốt lõi, Đồng nghĩa / Trái nghĩa ngắn gọn, 2-3 collocations công sở tự nhiên kèm nghĩa, và 1-2 câu ví dụ kèm dịch. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       } else {
-        prompt = `Hướng dẫn ngắn gọn cách học từ vựng nâng band Lexical Resource lên 7.5+ và cho 3 ví dụ tiêu biểu. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Hướng dẫn ngắn gọn cách học từ vựng TOEIC & công sở hiệu quả (kèm Đồng nghĩa / Trái nghĩa và collocation), cho 3 ví dụ tiêu biểu. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       }
     } else if (type === 'writing') {
       if (wordText) {
-        prompt = `Viết trực tiếp 1 đoạn văn ngắn chuẩn IELTS Writing Task 2 có sử dụng và in đậm từ "${wordText}", kèm 1-2 lưu ý ngắn về cách dùng. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Viết trực tiếp 1 đoạn email hoặc tin nhắn Slack công sở ngắn có sử dụng và in đậm từ "${wordText}", kèm 1 dòng lưu ý ngắn về cách dùng. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       } else {
-        prompt = `Viết trực tiếp 1 đoạn văn mẫu ngắn IELTS Writing Task 2 về một chủ đề xu hướng và in đậm các từ vựng học thuật. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Viết trực tiếp 1 đoạn email hoặc tin nhắn Slack công sở ngắn có sử dụng và in đậm các từ vựng TOEIC/công sở chuyên nghiệp, kèm 1 dòng lưu ý ngắn về cách dùng. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       }
     } else if (type === 'quiz') {
       if (wordText) {
-        prompt = `Đố tôi 1 câu hỏi trắc nghiệm 4 lựa chọn A, B, C, D về cách dùng chính xác của từ "${wordText}". Đưa trực tiếp câu hỏi và 4 đáp án, chưa đưa giải thích hay đáp án vội. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Đố tôi 1 câu hỏi trắc nghiệm TOEIC ngữ cảnh công sở gồm 4 lựa chọn A, B, C, D kiểm tra cách dùng chính xác của từ "${wordText}". Đưa trực tiếp câu hỏi và 4 đáp án, chưa đưa đáp án hay giải thích vội. Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       } else {
-        prompt = `Đố tôi 1 câu hỏi trắc nghiệm từ vựng IELTS Band 7.5+ (gồm câu hỏi và 4 lựa chọn A, B, C, D, chưa đưa đáp án vội). Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
+        prompt = `Đố tôi 1 câu hỏi trắc nghiệm TOEIC ngữ cảnh công sở (gồm câu hỏi và 4 lựa chọn A, B, C, D, chưa đưa đáp án vội). Đi thẳng vào nội dung, không chào hỏi, không dạo đầu.`;
       }
     }
 
@@ -625,6 +651,12 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
 
   const handleCopiedToast = (text) => {
     notify.success(text);
+  };
+
+  const handleImportFromCode = (words) => {
+    if (!Array.isArray(words) || words.length === 0) return;
+    addCustomWords(words);
+    notify.success(`Đã nhập ${words.length} từ vào kho từ vựng!`);
   };
 
   // Render individual message item in chat
@@ -737,7 +769,11 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
                 Lá chắn An toàn & Bảo mật
               </Tag>
             )}
-            <FormattedMessage content={msg.content} onCopied={handleCopiedToast} />
+            <FormattedMessage
+              content={msg.content}
+              onCopied={handleCopiedToast}
+              onImportWords={handleImportFromCode}
+            />
             <div
               className="ai-message-time"
               style={{
@@ -795,7 +831,8 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
               )}
             </Flex>
             <Input.Search
-              placeholder="Tìm kiếm đoạn chat..."
+              placeholder="Tìm kiếm đoạn chat…"
+              autoComplete="off"
               allowClear
               value={searchText}
               onChange={e => setSearchText(e.target.value)}
@@ -1061,7 +1098,8 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
                               Google Gemini API Key:
                             </Typography.Text>
                             <Input.Password
-                              placeholder="AIzaSy..."
+                              placeholder="AIzaSy…"
+                              autoComplete="off"
                               value={inputKey}
                               onChange={(e) => setInputKey(e.target.value)}
                               disabled={isTestingKey}
@@ -1241,7 +1279,7 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
                       onClick={() => handleQuickPrompt('format_words')}
                       disabled={isSending}
                     >
-                      5 từ chuẩn format
+                      5 từ TOEIC chuẩn format
                     </Button>
                     <Button
                       type="dashed"
@@ -1259,7 +1297,7 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
                       onClick={() => handleQuickPrompt('explain')}
                       disabled={isSending}
                     >
-                      Phân tích từ đang xem Band 7+
+                      Phân tích từ &amp; đồng nghĩa
                     </Button>
                     <Button
                       type="dashed"
@@ -1268,7 +1306,7 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
                       onClick={() => handleQuickPrompt('writing')}
                       disabled={isSending}
                     >
-                      Viết Task 2 với từ này
+                      Đặt câu &amp; email công sở
                     </Button>
                     <Button
                       type="dashed"
@@ -1277,7 +1315,7 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
                       onClick={() => handleQuickPrompt('quiz')}
                       disabled={isSending}
                     >
-                      Đố tôi câu hỏi trắc nghiệm
+                      Trắc nghiệm TOEIC
                     </Button>
                   </Space>
                 )}
@@ -1288,10 +1326,11 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
                 <Input.TextArea
                   ref={inputRef}
                   autoSize={{ minRows: 1, maxRows: 4 }}
+                  autoComplete="off"
                   placeholder={
                     wordText
-                      ? `Hỏi AI về "${wordText}" hoặc chọn gợi ý trên... (Enter để gửi)`
-                      : 'Nhập câu hỏi để cùng luyện tập từ vựng... (Enter để gửi)'
+                      ? `Hỏi AI về "${wordText}" hoặc chọn gợi ý trên (Enter để gửi)…`
+                      : 'Nhập câu hỏi để cùng luyện tập từ vựng (Enter để gửi)…'
                   }
                   value={inputText}
                   onChange={e => setInputText(e.target.value)}

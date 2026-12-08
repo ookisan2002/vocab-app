@@ -176,11 +176,12 @@ All loaded fonts include full Vietnamese (`vietnamese`) and Latin character sets
 - **Workspace Container (`.exam-workspace-shell`):** `max-width: 1120px` container.
 - **ExamSetup (`.exam-setup-split`):** 2-column configurator & launchpad (`minmax(0, 1.45fr) minmax(280px, 0.9fr)`), featuring selectable 2-column `.exam-type-grid` / `.exam-type-card` cards across 3 usage modes (`fill_blank`, `typed_recall`, `translate`, active state with `--brand-tint` & `--brand-border`) and the `activeRecallHideTarget` toggle.
 - **ExamRoom (`.exam-room-split`):** `290px` sticky left rail (`.exam-sidebar-sticky`) housing live clock pill (`.exam-timer-pill`) and 5-column `.exam-matrix-grid` question matrix alongside the right paper stage (`typed_recall` blank input, progressive hint tags, `.exam-options-bento` A/B/C/D answer tiles, and hidden-target workplace prompts).
-- **Learn & Quiz Inline Cues:** `LearnCard` and `QuizCard` surface danger-tinted `Hay nhầm` pills when `isRepeatedlyMissed(wordState)` and 1-line `.study-inset` TOEIC confusable tips without card swipe-to-advance gestures.
+- **Learn & Quiz Inline Cues:** `LearnCard` (back face) and `QuizCard` (post-answer feedback) surface danger-tinted `Hay nhầm` pills when `isRepeatedlyMissed(wordState)`, 1-line `.study-inset` TOEIC confusable tips, `WordRelationsRow` (`variant: 'card' | 'quiz' | 'compact'`) pairing semantic `--learn-tint` / `--brand-fg` (`Đồng nghĩa`) and `--quiz-tint` / `--quiz-accent` (`Trái nghĩa`) wrapped pills, and `WordNoteCallout` (`.study-inset` grammar/usage `Ghi chú`), without card swipe-to-advance gestures.
+- **Schema-Driven Word Forms (`vocabSchema.js` + `VocabFormFields`):** Add/Edit modals share `VocabFormFields` (`FORM_FIELDS` grouped cleanly into responsive `<Flex wrap="wrap">` half-rows and full-width textareas) and keep AI bulk format templates (`BULK_PIPE_FIELDS`, currently 9 columns including `note`) synchronized from a single schema module.
 
 ### Slide-Over Right Drawer AI Tutor (`<Drawer placement="right">`)
 - Uses Ant Design `<Drawer placement="right">` with `.ai-drawer-body` and full-height `.ai-modal-layout` (`height: 100%` without fixed `max-height: 720px` clipping).
-- Preserves collapsible `.ai-sidebar` session history, `.ai-context-strip`, `.ai-messages-container`, `.ai-formatted-content` Markdown blocks, `.ai-prompts-drawer`, and `.ai-input-dock`.
+- Preserves collapsible `.ai-sidebar` session history, `.ai-context-strip`, `.ai-messages-container`, `.ai-formatted-content` Markdown blocks (with `.ai-code-header` exposing a context-sensitive **`Nhập N từ`** button when `parseBulkVocabText(code)` matches valid vocab entries), `.ai-prompts-drawer`, and `.ai-input-dock`.
 
 ---
 

@@ -25,11 +25,14 @@ import {
   SafetyCertificateOutlined,
   ThunderboltOutlined,
   SoundOutlined,
+  FileTextOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store/useStore';
 import { formatTimeRemaining, formatTimeAgo, speakText } from '../utils/srs';
 import { isRepeatedlyMissed } from '../utils/weakWords';
+import { getWordRelations } from '../utils/wordRelations';
 import EditWordModal from './EditWordModal';
+import WordRelationsRow from './WordRelationsRow';
 
 const STATUS_FILTER_OPTIONS = [
   { value: 'all', label: 'Tất cả trạng thái' },
@@ -72,16 +75,25 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
   }, [allWords]);
 
   const filteredWords = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return allWords.filter(w => {
       const topicOk = selectedTopic === 'all' || w.topic === selectedTopic;
-      const q = search.trim().toLowerCase();
-      const searchOk =
-        !q ||
-        w.word.toLowerCase().includes(q) ||
-        (w.vi && w.vi.toLowerCase().includes(q)) ||
-        (w.en && w.en.toLowerCase().includes(q));
+      if (!topicOk) return false;
 
-      if (!topicOk || !searchOk) return false;
+      if (q) {
+        const baseMatch =
+          w.word.toLowerCase().includes(q) ||
+          (w.vi && w.vi.toLowerCase().includes(q)) ||
+          (w.en && w.en.toLowerCase().includes(q)) ||
+          (w.note && w.note.toLowerCase().includes(q));
+        if (!baseMatch) {
+          const relations = getWordRelations(w);
+          const relationMatch =
+            relations.synonyms.some(s => s.toLowerCase().includes(q)) ||
+            relations.antonyms.some(a => a.toLowerCase().includes(q));
+          if (!relationMatch) return false;
+        }
+      }
 
       if (selectedStatus === 'all') return true;
       const ws = progress[w.id];
@@ -115,8 +127,9 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
       key: 'wordInfo',
       render: (_, record) => {
         const isEdited = !!editedWords?.[record.id];
+        const relations = getWordRelations(record);
         return (
-          <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+          <Space orientation="vertical" size={4} style={{ width: '100%', minWidth: 0, overflowWrap: 'anywhere' }}>
             <Flex align="center" gap={8} wrap="wrap">
               <span
                 className="study-headword"
@@ -153,6 +166,14 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
               </Typography.Text>
             )}
 
+            {(relations.synonyms.length > 0 || relations.antonyms.length > 0) ? (
+              <WordRelationsRow
+                synonyms={relations.synonyms}
+                antonyms={relations.antonyms}
+                variant="compact"
+              />
+            ) : null}
+
             {record.example && (
               <div
                 style={{
@@ -175,6 +196,28 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
                 )}
               </div>
             )}
+
+            {record.note?.trim() ? (
+              <Typography.Text
+                type="secondary"
+                style={{
+                  fontSize: '0.8rem',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 6,
+                  minWidth: 0,
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                <FileTextOutlined
+                  aria-hidden="true"
+                  style={{ marginTop: 3, flexShrink: 0, fontSize: '0.78rem' }}
+                />
+                <span style={{ minWidth: 0, whiteSpace: 'pre-line' }}>
+                  <strong>Ghi chú:</strong> {record.note.trim()}
+                </span>
+              </Typography.Text>
+            ) : null}
           </Space>
         );
       },
@@ -350,8 +393,9 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
           {/* Filter Bar */}
           <Flex gap={10} wrap="wrap">
             <Input.Search
-              placeholder="Tìm theo từ tiếng Anh, nghĩa Việt hoặc định nghĩa..."
+              placeholder="Tìm theo từ tiếng Anh, nghĩa Việt, đồng nghĩa…"
               allowClear
+              autoComplete="off"
               value={search}
               onChange={e => setSearch(e.target.value)}
               style={{ flex: 1, minWidth: 220 }}
