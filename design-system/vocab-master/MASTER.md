@@ -179,9 +179,10 @@ All loaded fonts include full Vietnamese (`vietnamese`) and Latin character sets
 - **Learn & Quiz Inline Cues:** `LearnCard` (back face) and `QuizCard` (post-answer feedback) surface danger-tinted `Hay nhầm` pills when `isRepeatedlyMissed(wordState)`, 1-line `.study-inset` TOEIC confusable tips, `WordRelationsRow` (`variant: 'card' | 'quiz' | 'compact'`) pairing semantic `--learn-tint` / `--brand-fg` (`Đồng nghĩa`) and `--quiz-tint` / `--quiz-accent` (`Trái nghĩa`) wrapped pills, and `WordNoteCallout` (`.study-inset` grammar/usage `Ghi chú`), without card swipe-to-advance gestures.
 - **Schema-Driven Word Forms (`vocabSchema.js` + `VocabFormFields`):** Add/Edit modals share `VocabFormFields` (`FORM_FIELDS` grouped cleanly into responsive `<Flex wrap="wrap">` half-rows and full-width textareas) and keep AI bulk format templates (`BULK_PIPE_FIELDS`, currently 9 columns including `note`) synchronized from a single schema module.
 
-### Slide-Over Right Drawer AI Tutor (`<Drawer placement="right">`)
-- Uses Ant Design `<Drawer placement="right">` with `.ai-drawer-body` and full-height `.ai-modal-layout` (`height: 100%` without fixed `max-height: 720px` clipping).
+### Slide-Over Right Drawer AI Tutor (`<Drawer placement="right">`) & Overlay Scroll Lock
+- Uses Ant Design `<Drawer placement="right">` (`100%` width on `<= 900px` portrait tablet/mobile, `780px` slide-over on `> 900px`) with `.ai-drawer-body` and full-height `.ai-modal-layout` (`height: 100%` without fixed `max-height: 720px` clipping).
 - Preserves collapsible `.ai-sidebar` session history, `.ai-context-strip`, `.ai-messages-container`, `.ai-formatted-content` Markdown blocks (with `.ai-code-header` exposing a context-sensitive **`Nhập N từ`** button when `parseBulkVocabText(code)` matches valid vocab entries), `.ai-prompts-drawer`, and `.ai-input-dock`.
+- **iPadOS/Touch Overlay Isolation (`useOverlayLock` + `overlayScrollLock.js`):** Ref-counted scroll & pointer lock attaches when any `Drawer` or `Modal` opens, freezing `html`/`body` scroll position (`overlay-scroll-locked` + `position: fixed; overscroll-behavior: none`), setting `inert`, `aria-hidden="true"`, and `pointer-events: none; touch-action: none` on background layout regions, and blocking capture `touchmove`/`wheel` outside active scrollable overlay containers.
 
 ---
 

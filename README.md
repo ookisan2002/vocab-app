@@ -54,10 +54,10 @@ src/
 │   ├── AiTutorModal.jsx              # Slide-over Right Drawer AI Tutor + nhập 1-click
 │   ├── VocabListModal.jsx / AddWordModal.jsx / EditWordModal.jsx
 │   └── Exam/                         # Split Exam Workspace (ExamPage, ExamSetup, ExamRoom, ExamResult, ExamHistory*)
-├── hooks/                            # useAuth.js, useLearningEngine.js
+├── hooks/                            # useAuth.js, useLearningEngine.js, useOverlayLock.js
 ├── services/                         # geminiService.js (AI Chat, Exam generator & usage grader)
 ├── store/                            # useStore.js (Zustand + localStorage + Firestore sync)
-├── utils/                            # srs.js, weakWords.js, wordRelations.js, bulkVocabParser.js, exampleHighlight.jsx, securityGuard.js
+├── utils/                            # srs.js, weakWords.js, wordRelations.js, bulkVocabParser.js, overlayScrollLock.js, exampleHighlight.jsx, securityGuard.js
 └── data/                             # defaultVocab.js, vocabSchema.js, projectKnowledge.js
 design-system/vocab-master/MASTER.md  # Đặc tả Design System Bento Studio 2.0
 .agents/skills/                       # Agent skills (ui-ux-pro-max, vercel-react-best-practices, vercel-composition-patterns, frontend-design, web-design-guidelines)

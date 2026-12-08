@@ -40,6 +40,7 @@ import {
   getSpreadsheetHelpText,
   normalizeWordValues,
 } from '../data/vocabSchema';
+import { useOverlayLock } from '../hooks/useOverlayLock';
 import VocabFormFields from './VocabFormFields';
 
 function generateId() {
@@ -61,6 +62,7 @@ function toCsvUrl(url) {
 }
 
 export default function AddWordModal({ onClose }) {
+  useOverlayLock(true);
   const { message: appMessage } = AntApp.useApp();
   const notify = appMessage?.success ? appMessage : staticMessage;
 
@@ -538,6 +540,7 @@ export default function AddWordModal({ onClose }) {
       width={720}
       style={{ top: 24, maxWidth: 'calc(100vw - 24px)' }}
       styles={{
+        mask: { touchAction: 'none', overscrollBehavior: 'contain' },
         body: {
           padding: '12px 24px 20px',
           maxHeight: 'calc(88vh - 80px)',

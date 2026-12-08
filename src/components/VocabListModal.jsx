@@ -31,6 +31,7 @@ import { useStore } from '../store/useStore';
 import { formatTimeRemaining, formatTimeAgo, speakText } from '../utils/srs';
 import { isRepeatedlyMissed } from '../utils/weakWords';
 import { getWordRelations } from '../utils/wordRelations';
+import { useOverlayLock } from '../hooks/useOverlayLock';
 import EditWordModal from './EditWordModal';
 import WordRelationsRow from './WordRelationsRow';
 
@@ -44,6 +45,7 @@ const STATUS_FILTER_OPTIONS = [
 ];
 
 export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
+  useOverlayLock(true);
   const getAllWords = useStore(s => s.getAllWords);
   const progress = useStore(s => s.progress);
   const editedWords = useStore(s => s.editedWords);
@@ -357,6 +359,7 @@ export default function VocabListModal({ onClose, onStudyWord, onEditWord }) {
         width={980}
         style={{ top: 24, maxWidth: 'calc(100vw - 24px)' }}
         styles={{
+          mask: { touchAction: 'none', overscrollBehavior: 'contain' },
           body: {
             padding: '16px 24px 20px',
             maxHeight: 'calc(88vh - 80px)',

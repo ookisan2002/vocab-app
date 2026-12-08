@@ -23,6 +23,7 @@ import {
   LogoutOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store/useStore';
+import { useOverlayLock } from '../hooks/useOverlayLock';
 
 const { Text, Paragraph } = Typography;
 
@@ -80,6 +81,7 @@ export function Header({
   const uiTheme = useStore(s => s.uiTheme);
   const toggleUiTheme = useStore(s => s.toggleUiTheme);
   const [showConfirmSignOut, setShowConfirmSignOut] = useState(false);
+  useOverlayLock(showConfirmSignOut);
 
   const renderSyncPill = () => {
     switch (syncStatus) {

@@ -119,6 +119,40 @@ body {
 *::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-pill); }
 *::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
 
+/* iPad & Mobile Overlay Scroll / Interaction Lock */
+html.overlay-scroll-locked,
+body.overlay-scroll-locked {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
+body.overlay-scroll-locked .studio-rail,
+body.overlay-scroll-locked .studio-mobile-header,
+body.overlay-scroll-locked .studio-mobile-dock,
+body.overlay-scroll-locked .studio-workspace {
+  pointer-events: none !important;
+  touch-action: none !important;
+  user-select: none !important;
+}
+
+.ant-drawer-mask,
+.ant-modal-mask,
+.ant-modal-wrap {
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+
+.ant-drawer-content-wrapper,
+.ant-modal {
+  overscroll-behavior: contain;
+}
+
+.ant-modal-body,
+.ant-table-content {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
 /* 3-Zone Bento Studio Shell */
 .studio-shell {
   min-height: 100vh;
@@ -991,6 +1025,7 @@ body {
   flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -1073,6 +1108,7 @@ body {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 16px;
   display: flex;
   flex-direction: column;

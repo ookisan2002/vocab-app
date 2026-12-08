@@ -8,6 +8,7 @@ import {
 import { useStore } from './store/useStore';
 import { useAuth } from './hooks/useAuth';
 import { useLearningEngine } from './hooks/useLearningEngine';
+import { hasActiveOverlayLock } from './utils/overlayScrollLock';
 import Header from './components/Header';
 import Dashboard from './components/Dashboard';
 import FilterBar from './components/FilterBar';
@@ -103,6 +104,7 @@ export default function App() {
   useEffect(() => {
     const handleKey = (e) => {
       if (viewMode !== 'learn') return;
+      if (hasActiveOverlayLock()) return;
       if (showAiTutor || showList || showAdd || Boolean(editingWord)) return;
       const target = e.target;
       if (

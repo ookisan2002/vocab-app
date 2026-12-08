@@ -32,6 +32,7 @@ import {
 import { useStore } from '../../store/useStore';
 import { testApiKey } from '../../services/geminiService';
 import { filterExamTypes, sanitizeExamTypes } from './examHelpers';
+import { useOverlayLock } from '../../hooks/useOverlayLock';
 
 const { Title, Text } = Typography;
 
@@ -106,6 +107,7 @@ export default function ExamSetup({ onStartExam, onBackToStudy, onOpenHistory, h
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [testingApi, setTestingApi] = useState(false);
   const [apiModalError, setApiModalError] = useState('');
+  useOverlayLock(apiModalOpen);
 
   const allWords = useMemo(() => getAllWords(), [getAllWords]);
 

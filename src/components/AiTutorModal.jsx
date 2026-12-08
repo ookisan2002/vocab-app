@@ -56,6 +56,7 @@ import {
 import { SECURITY_BLOCKED_MESSAGE } from '../utils/securityGuard';
 import { parseBulkVocabText } from '../utils/bulkVocabParser';
 import { buildFormatWordsPrompt } from '../data/vocabSchema';
+import { useOverlayLock } from '../hooks/useOverlayLock';
 
 /**
  * Helper to safely format inline markdown (code, bold, italic)
@@ -295,6 +296,7 @@ const EMPTY_ARRAY = [];
 const EMPTY_MESSAGES = [];
 
 export function AiTutorModal({ currentWord, open = false, onClose }) {
+  useOverlayLock(open);
   const { message: appMessage } = AntApp.useApp();
   const notify = appMessage?.success ? appMessage : staticMessage;
 
@@ -322,9 +324,9 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
   const [keyError, setKeyError] = useState('');
   const [keySuccess, setKeySuccess] = useState('');
 
-  // Responsive Drawer width (780px desktop, 100% mobile)
+  // Responsive Drawer width (780px desktop/iPad landscape, 100% mobile/iPad portrait)
   const [drawerWidth, setDrawerWidth] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth < 768 ? '100%' : 780
+    typeof window !== 'undefined' && window.innerWidth <= 900 ? '100%' : 780
   );
 
   // Sidebar & Chat states
@@ -344,7 +346,7 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
   // Listen to viewport resize for responsive drawer width
   useEffect(() => {
     const handleResize = () => {
-      setDrawerWidth(window.innerWidth < 768 ? '100%' : 780);
+      setDrawerWidth(window.innerWidth <= 900 ? '100%' : 780);
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
@@ -799,6 +801,8 @@ export function AiTutorModal({ currentWord, open = false, onClose }) {
       size={drawerWidth}
       classNames={{ body: 'ai-drawer-body' }}
       styles={{
+        mask: { touchAction: 'none', overscrollBehavior: 'contain' },
+        wrapper: { overscrollBehavior: 'contain', maxWidth: '100vw' },
         body: {
           padding: 0,
           display: 'flex',

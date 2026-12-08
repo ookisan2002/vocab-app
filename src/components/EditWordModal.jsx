@@ -15,9 +15,11 @@ import {
   buildWordInitialValues,
   normalizeWordValues,
 } from '../data/vocabSchema';
+import { useOverlayLock } from '../hooks/useOverlayLock';
 import VocabFormFields from './VocabFormFields';
 
 export default function EditWordModal({ word, isOpen, onClose, onSaved }) {
+  useOverlayLock(isOpen);
   const { message: appMessage } = AntApp.useApp();
   const notify = appMessage?.success ? appMessage : staticMessage;
 
@@ -56,6 +58,7 @@ export default function EditWordModal({ word, isOpen, onClose, onSaved }) {
       width={620}
       style={{ top: 24, maxWidth: 'calc(100vw - 24px)' }}
       styles={{
+        mask: { touchAction: 'none', overscrollBehavior: 'contain' },
         body: {
           padding: '16px 24px 20px',
           maxHeight: 'calc(88vh - 80px)',
